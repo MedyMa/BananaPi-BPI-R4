@@ -108,6 +108,7 @@ merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnst
 popd
 
 sh "$GITHUB_WORKSPACE/scripts/fix-mihomo-source.sh" || exit 1
+sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 
 _go_values="feeds/packages/lang/golang/golang-values.mk"
 _go_feed_default="$(sed -n 's/^GO_DEFAULT_VERSION:=[[:space:]]*//p' "$_go_values" 2>/dev/null)"
