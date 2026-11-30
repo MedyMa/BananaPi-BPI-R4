@@ -1,0 +1,17 @@
+--- a/feeds/luci/applications/luci-app-package-manager/htdocs/luci-static/resources/view/package-manager.js
++++ b/feeds/luci/applications/luci-app-package-manager/htdocs/luci-static/resources/view/package-manager.js
+@@ -1072,7 +1072,13 @@ function handlePkg(ev)
+ 				dlg.appendChild(E('pre', [ res.stdout ]));
+ 
+-			if (res.stderr) {
++			if (res.stderr && res.code === 0) {
++				dlg.appendChild(E('details', {}, [
++					E('summary', _('Log')),
++					E('pre', [ res.stderr ])
++				]));
++			}
++			else if (res.stderr) {
+ 				dlg.appendChild(E('h5', _('Errors')));
+ 				dlg.appendChild(E('pre', { 'class': 'errors' }, [ res.stderr ]));
+ 			}
+ 
