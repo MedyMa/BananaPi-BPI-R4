@@ -1,0 +1,45 @@
+diff --git a/feeds/luci/applications/luci-app-package-manager/Makefile b/feeds/luci/applications/luci-app-package-manager/Makefile
+index d839844..5022f45 100644
+--- a/feeds/luci/applications/luci-app-package-manager/Makefile
++++ b/feeds/luci/applications/luci-app-package-manager/Makefile
+@@ -6,6 +6,7 @@
+ 
+ include $(TOPDIR)/rules.mk
+ 
++PKG_VERSION=$(PKG_SRC_VERSION)
+ PKG_LICENSE:=Apache-2.0
+ 
+ LUCI_TITLE:=Package management application
+diff --git a/feeds/luci/applications/luci-app-package-manager/root/usr/libexec/package-manager-call b/feeds/luci/applications/luci-app-package-manager/root/usr/libexec/package-manager-call
+index b641483..234f4f3 100755
+--- a/feeds/luci/applications/luci-app-package-manager/root/usr/libexec/package-manager-call
++++ b/feeds/luci/applications/luci-app-package-manager/root/usr/libexec/package-manager-call
+@@ -87,11 +87,19 @@ case "$action" in
+ 			fi
+ 
+ 			if flock -x 200; then
++				if [ "$action" = "add --allow-untrusted" ] && [ "$#" -eq 1 ] && [ "$1" = /tmp/upload.apk ]; then
++					# Ask apk's solver before committing so a failed install script is never retried.
++					offline="--no-network --repositories-file /dev/null"
++					if $cmd $action $offline --simulate "$1" </dev/null >/dev/null 2>&1; then
++						action="$action $offline"
++					fi
++				fi
+ 				pkmcmd="$cmd $action $@"
+ 				$cmd $action "$@" </dev/null >/tmp/ipkg.out 2>/tmp/ipkg.err
+ 				code=$?
+ 				stdout=$(cat /tmp/ipkg.out)
+ 				stderr=$(cat /tmp/ipkg.err)
++				rm -f /tmp/ipkg.err /tmp/ipkg.out
+ 			else
+ 				code=255
+ 				stderr="Failed to acquire lock"
+@@ -104,8 +112,6 @@ case "$action" in
+ 			[ -n "$stderr" ] && json_add_string stderr "$stderr"
+ 			json_dump
+ 		) 200>/tmp/ipkg.lock
+-
+-		rm -f /tmp/ipkg.lock /tmp/ipkg.err /tmp/ipkg.out
+ 	;;
+ 	*)
+ 		echo "Usage: $0 {list-installed|list-available|update}" >&2
