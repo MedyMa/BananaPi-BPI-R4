@@ -30,18 +30,6 @@ patch_makefile_dep() {
     }
 }
 
-apply_workspace_patch() {
-    local patch_file="$1"
-
-    [ -f "$patch_file" ] || return 0
-
-    if git apply --recount --ignore-space-change --ignore-whitespace --reverse --check "$patch_file" >/dev/null 2>&1; then
-        return 0
-    fi
-
-    git apply --recount --ignore-space-change --ignore-whitespace "$patch_file"
-}
-
 _autocore_makefile="package/emortal/autocore/Makefile"
 if [ -f "$_autocore_makefile" ] && [ -f package/emortal/autocore/files/tempinfo ]; then
     install -m 0755 "$GITHUB_WORKSPACE/scripts/tempinfo" \
@@ -107,8 +95,8 @@ merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnst
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/luci-app-ddnsto
 popd
 
-sh "$GITHUB_WORKSPACE/scripts/fix-mihomo-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
+sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
 
 _go_values="feeds/packages/lang/golang/golang-values.mk"
 _go_feed_default="$(sed -n 's/^GO_DEFAULT_VERSION:=[[:space:]]*//p' "$_go_values" 2>/dev/null)"
@@ -137,12 +125,6 @@ pushd package/OpenClash
 git clone --depth=1 https://github.com/vernesong/OpenClash
 popd
 
-for f in \
-    package/community/helloworld/simple-obfs/Makefile \
-    package/community/helloworld/shadowsocks-libev/Makefile; do
-    [ -f "$f" ] && sed -i '/^PKG_MIRROR_HASH:=/s/:=.*/:=skip/' "$f"
-done
-
 f=feeds/packages/utils/containerd/Makefile
 if [ ! -f "$f" ]; then
     echo "[DIY] containerd Makefile missing: $f" >&2
@@ -161,10 +143,9 @@ fi
 
 rm -rf feeds/packages/net/onionshare-cli
 
-[ -f feeds/luci/applications/luci-app-package-manager/root/usr/libexec/package-manager-call ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1004-luci-package-manager-apk-upload-untrusted-master.patch"
+bash "$GITHUB_WORKSPACE/scripts/apply-patches.sh" "$GITHUB_WORKSPACE/patches/filogic/25.12/1004-luci-package-manager-apk-upload-untrusted-master.patch" || exit 1
 
-apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1008-luci-package-manager-success-log.patch" || exit 1
+bash "$GITHUB_WORKSPACE/scripts/apply-patches.sh" "$GITHUB_WORKSPACE/patches/filogic/25.12/1008-luci-package-manager-success-log.patch" || exit 1
 
 if grep -q 'mkdir $(PKG_BUILD_DIR)/bin' feeds/packages/net/vpnc/Makefile 2>/dev/null; then
     sed -i '/mkdir $(PKG_BUILD_DIR)\/bin/s/mkdir /mkdir -p /' feeds/packages/net/vpnc/Makefile
@@ -182,8 +163,7 @@ for f in \
 done
 
 rm -f package/base-files/files/etc/uci-defaults/99-apk-untrusted
-[ -d package/base-files/files/etc/uci-defaults ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1005-base-files-apk-manager-fixes-master.patch"
+bash "$GITHUB_WORKSPACE/scripts/apply-patches.sh" "$GITHUB_WORKSPACE/patches/filogic/25.12/1005-base-files-apk-manager-fixes-master.patch" || exit 1
 
 if [ ! -f package/libs/mbedtls/Makefile ]; then
   echo "WARNING: package/libs/mbedtls/Makefile not found" >&2
@@ -210,56 +190,19 @@ if [ -f "$_rust_makefile" ]; then
     fi
 fi
 
-_ssl_makefile="feeds/luci/collections/luci-ssl-openssl/Makefile"
-if [ -f "$_ssl_makefile" ] && \
-    grep -qF -- '+px5g-openssl' "$_ssl_makefile" && \
-    [ ! -d package/utils/px5g-openssl ]; then
-    sed -i 's/+px5g-openssl/+px5g-standalone/' "$_ssl_makefile"
-    grep -qF -- '+px5g-standalone' "$_ssl_makefile" || {
-        echo 'Failed to switch luci-ssl-openssl to px5g-standalone' >&2
-        exit 1
-    }
-    echo "[DIY] luci-ssl-openssl: dep px5g-openssl -> px5g-standalone"
-fi
-
-rm -f target/linux/generic/backport-6.12/436-v7.3-mtd-spinand-fmsh-*.patch \
-      target/linux/generic/backport-6.12/437-v7.3-mtd-spinand-fmsh-*.patch
-echo "[DIY] removed fmsh backport patches 436/437 (broken against kernel 6.12.103)"
-
-patch_makefile_dep \
-    feeds/packages/lang/python/python-ubus/Makefile \
-    'PKG_BUILD_DEPENDS:=python-setuptools/host' \
-    'PKG_BUILD_DEPENDS:=python3/host'
-patch_makefile_dep \
-    package/feeds/packages/python-ubus/Makefile \
-    'PKG_BUILD_DEPENDS:=python-setuptools/host' \
-    'PKG_BUILD_DEPENDS:=python3/host'
-
-patch_makefile_dep \
-    feeds/packages/admin/zabbix/Makefile \
-    'libnetsnmp-ssl' \
-    'libnetsnmp'
-patch_makefile_dep \
-    package/feeds/packages/zabbix/Makefile \
-    'libnetsnmp-ssl' \
-    'libnetsnmp'
-
 patch_makefile_dep \
     package/boot/uboot-mediatek/patches/450-add-bpi-r4.patch \
     'CONFIG_BOOTDELAY=30' \
     'CONFIG_BOOTDELAY=10'
 
-apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1005-luci-dockerman-docker-menu.patch" || exit 1
-apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1006-luci-argon-docker-menu-layout.patch" || exit 1
+bash "$GITHUB_WORKSPACE/scripts/apply-patches.sh" "$GITHUB_WORKSPACE/patches/filogic/25.12/1005-luci-dockerman-docker-menu.patch" || exit 1
+bash "$GITHUB_WORKSPACE/scripts/apply-patches.sh" "$GITHUB_WORKSPACE/patches/filogic/25.12/1006-luci-argon-docker-menu-layout.patch" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/build-argon-styles.sh" package/community/luci-theme-argon || exit 1
 
-apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1007-luci-dhcpv4-hide-empty-identifiers.patch" || exit 1
+bash "$GITHUB_WORKSPACE/scripts/apply-patches.sh" "$GITHUB_WORKSPACE/patches/filogic/25.12/1007-luci-dhcpv4-hide-empty-identifiers.patch" || exit 1
 
-[ -f feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1000-luci-rpcd-getWifiStationHints-master.patch" || true
-
-[ -f feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1000-luci-status-60wifi-master.patch" || true
-
-[ -f feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/25.12/1001-luci-wireless-combined-master.patch" || true
+patch_dir="$GITHUB_WORKSPACE/patches/filogic/25.12"
+bash "$GITHUB_WORKSPACE/scripts/apply-patches.sh" \
+    "$patch_dir/1000-luci-rpcd-getWifiStationHints-master.patch" \
+    "$patch_dir/1000-luci-status-60wifi-master.patch" \
+    "$patch_dir/1001-luci-wireless-combined-master.patch"

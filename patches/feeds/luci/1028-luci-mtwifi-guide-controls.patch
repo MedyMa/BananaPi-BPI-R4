@@ -1,11 +1,11 @@
 diff --git a/feeds/luci/modules/luci-base/po/zh_Hans/base.po b/feeds/luci/modules/luci-base/po/zh_Hans/base.po
-index ddb8ce0..57ae3b9 100644
 --- a/feeds/luci/modules/luci-base/po/zh_Hans/base.po
 +++ b/feeds/luci/modules/luci-base/po/zh_Hans/base.po
-@@ -14,6 +14,141 @@ msgstr ""
- "Plural-Forms: nplurals=1; plural=0;\n"
- "X-Generator: Weblate 2026.11.dev0\n"
+@@ -17,6 +17,141 @@
  
+ msgid "A-MSDU"
+ msgstr "MSDU聚合（A-MSDU）"
++
 +msgid "AP count"
 +msgstr "接入点数量"
 +
@@ -140,10 +140,9 @@ index ddb8ce0..57ae3b9 100644
 +
 +msgid "Waiting for the access point"
 +msgstr "正在等待接入点就绪"
-+
- msgid "A-MSDU"
- msgstr "MSDU聚合（A-MSDU）"
  
+ msgid "Always use 40 MHz even when the secondary channel overlaps. This does not comply with IEEE 802.11n coexistence requirements."
+ msgstr "即使辅助信道重叠也使用 40 MHz，这不符合 IEEE 802.11n 共存要求。"
 diff --git a/feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/tools/mtwifi.js b/feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/tools/mtwifi.js
 index b83c762..89dbe73 100644
 --- a/feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/tools/mtwifi.js

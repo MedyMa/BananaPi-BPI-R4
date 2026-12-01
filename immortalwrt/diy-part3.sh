@@ -30,19 +30,6 @@ patch_makefile_dep() {
     }
 }
 
-patch_bpi_r4_sysupgrade_itb_check() {
-    local platform_sh="target/linux/mediatek/filogic_a73/base-files/lib/upgrade/platform.sh"
-
-    [ -f "$platform_sh" ] || return 0
-    grep -q 'bananapi,bpi-r4' "$platform_sh" || return 0
-    grep -q 'dd if="$1" bs=1 skip=257 count=5' "$platform_sh" || return 0
-
-    perl -0pi -e '
-        $count = s/\n\tmediatek,mt7988a-rfb\|\\\n\tbananapi,bpi-r4\|\\\n\tbananapi,bpi-r4-poe\|\\\n\tbananapi,bpi-r4-pro\|\\\n\ttplink,tl-7dr7230-rev1\.0-sp2\|\\\n\ttplink,tl-7dr7299-v1\)\n\t\tmagic="\$\(dd if="\$1" bs=1 skip=257 count=5 2>\/dev\/null\)"\n\n\t\t\[ "\$magic" != "ustar" \] && \{\n\t\t\techo "Invalid image type\."\n\t\t\treturn 1\n\t\t\}\n\n\t\treturn 0\n\t\t;;/\n\tmediatek,mt7988a-rfb|\\\n\tbananapi,bpi-r4|\\\n\tbananapi,bpi-r4-poe|\\\n\tbananapi,bpi-r4-pro|\\\n\ttplink,tl-7dr7230-rev1.0-sp2|\\\n\ttplink,tl-7dr7299-v1)\n\t\t[ "\$(identify_magic_long "\$magic")" != "fit" ] && {\n\t\t\techo "Invalid image type."\n\t\t\treturn 1\n\t\t}\n\n\t\treturn 0\n\t\t;;/s;
-        END { exit($count ? 0 : 2); }
-    ' "$platform_sh"
-}
-
 rm -rf feeds/luci/themes/luci-theme-argon
 rm -rf feeds/luci/applications/luci-app-argon-config
 rm -rf feeds/luci/applications/luci-app-passwall
@@ -86,6 +73,7 @@ fi
 popd
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
+sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
 
 rm -rf feeds/packages/lang/golang
 git clone https://github.com/sbwml/packages_lang_golang -b 27.x feeds/packages/lang/golang
@@ -106,8 +94,6 @@ popd
 sed -i 's|24.10-SNAPSHOT|24.10.6|g' include/version.mk
 sed -i 's|24.10-SNAPSHOT|24.10.6|g' package/base-files/image-config.in
 
-patch_bpi_r4_sysupgrade_itb_check
-
 mkdir -p files/etc/uci-defaults
 cat > files/etc/uci-defaults/99-fix-distfeeds <<'UCIEOF'
 #!/bin/sh
@@ -127,11 +113,6 @@ chmod +x files/etc/uci-defaults/99-fix-distfeeds
 rm -rf feeds/luci
 ./scripts/feeds update luci
 ./scripts/feeds update -i packages
-
-for f in \
-    package/community/helloworld/shadowsocks-libev/Makefile; do
-    [ -f "$f" ] && sed -i '/^PKG_MIRROR_HASH:=/s/:=.*/:=skip/' "$f"
-done
 
 obfs_patch=package/community/helloworld/simple-obfs/patches/001-convert-arguments-of-isdigit-to-int.patch
 if [ -s "$obfs_patch" ] && [ "$(tail -c 1 "$obfs_patch" | wc -l)" -eq 0 ]; then
@@ -154,52 +135,10 @@ if ! grep -q '_FORTIFY_SOURCE=0' package/libs/mbedtls/Makefile; then
   fi
 fi
 
-_purge_libcrypt_compat() {
-    local pattern='+USE_GLIBC:libcrypt-compat'
-    local paths=(
-        package/utils/busybox/Makefile
-        package/network/services/dropbear/Makefile
-        package/libs/libpcap/Makefile
-        package/network/services/ppp/Makefile
-        package/system/rpcd/Makefile
-        package/network/services/uhttpd/Makefile
-    )
-    for basedir in feeds/base package/feeds/base; do
-        for pfx in '' 'package/'; do
-            paths+=(
-                "${pfx}utils/busybox/Makefile"
-                "${pfx}network/services/dropbear/Makefile"
-                "${pfx}libs/libpcap/Makefile"
-                "${pfx}network/services/ppp/Makefile"
-                "${pfx}system/rpcd/Makefile"
-                "${pfx}network/services/uhttpd/Makefile"
-            )
-        done
-    done
-    for f in "${paths[@]}"; do
-        patch_makefile_dep "$f" "$pattern" ''
-    done
-}
-
-_purge_libcrypt_compat
-
-patch_makefile_dep \
-    feeds/packages/lang/python/python-ubus/Makefile \
-    'PKG_BUILD_DEPENDS:=python-setuptools/host' \
-    'PKG_BUILD_DEPENDS:=python3/host'
-patch_makefile_dep \
-    package/feeds/packages/python-ubus/Makefile \
-    'PKG_BUILD_DEPENDS:=python-setuptools/host' \
-    'PKG_BUILD_DEPENDS:=python3/host'
-
-patch_makefile_dep \
-    feeds/packages/admin/zabbix/Makefile \
-    'libnetsnmp-ssl' \
-    'libnetsnmp'
-patch_makefile_dep \
-    package/feeds/packages/zabbix/Makefile \
-    'libnetsnmp-ssl' \
-    'libnetsnmp'
+# This source still references the old glibc compatibility package.
+for recipe in package/{utils/busybox,network/services/dropbear,libs/libpcap,network/services/ppp,system/rpcd,network/services/uhttpd}/Makefile; do
+    patch_makefile_dep "$recipe" '+USE_GLIBC:libcrypt-compat' '' || exit 1
+done
 
 patch_makefile_dep \
     package/emortal/autocore/Makefile \
@@ -215,8 +154,6 @@ patch_makefile_dep \
 	install -m 0755 "$GITHUB_WORKSPACE/scripts/tempinfo" package/emortal/autocore/files/arm/tempinfo
 
 ./scripts/feeds install -a
-
-_purge_libcrypt_compat
 
 sed -i 's/ERROR_MESSAGE,WARNING: Applying padding in/MESSAGE,WARNING: Applying padding in/' package/Makefile
 

@@ -30,18 +30,6 @@ patch_makefile_dep() {
     }
 }
 
-apply_workspace_patch() {
-    local patch_file="$1"
-
-    [ -f "$patch_file" ] || return 0
-
-    if git apply --recount --ignore-space-change --ignore-whitespace --reverse --check "$patch_file" >/dev/null 2>&1; then
-        return 0
-    fi
-
-    git apply --recount --ignore-space-change --ignore-whitespace "$patch_file"
-}
-
 rm -rf feeds/luci/themes/luci-theme-argon
 rm -rf feeds/luci/applications/luci-app-argon-config
 rm -rf feeds/luci/applications/luci-app-passwall
@@ -78,6 +66,7 @@ merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnst
 popd
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
+sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
 
 rm -rf feeds/packages/lang/golang
 git clone --depth=1 https://github.com/sbwml/packages_lang_golang -b 27.x feeds/packages/lang/golang
@@ -88,24 +77,6 @@ mkdir -p package/OpenClash
 pushd package/OpenClash
 git clone --depth=1 https://github.com/vernesong/OpenClash
 popd
-
-patch_makefile_dep \
-    feeds/packages/lang/python/python-ubus/Makefile \
-    'PKG_BUILD_DEPENDS:=python-setuptools/host' \
-    'PKG_BUILD_DEPENDS:=python3/host'
-patch_makefile_dep \
-    package/feeds/packages/python-ubus/Makefile \
-    'PKG_BUILD_DEPENDS:=python-setuptools/host' \
-    'PKG_BUILD_DEPENDS:=python3/host'
-
-patch_makefile_dep \
-    feeds/packages/admin/zabbix/Makefile \
-    'libnetsnmp-ssl' \
-    'libnetsnmp'
-patch_makefile_dep \
-    package/feeds/packages/zabbix/Makefile \
-    'libnetsnmp-ssl' \
-    'libnetsnmp'
 
 f=feeds/packages/utils/containerd/Makefile
 if [ ! -f "$f" ]; then
@@ -122,14 +93,9 @@ patch_makefile_dep \
 
 ./scripts/feeds install -a
 
-[ -f feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/24.10/1000-openwrt-24.10-luci-status-overview-wifi7-mlo.patch"
-
-[ -f feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/24.10/1004-openwrt-24.10-luci-wireless-combined.patch"
-
-[ -f feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/24.10/1002-openwrt-24.10-luci-status-overview-rate-mhz-hi.patch"
-
-[ -f feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js ] && \
-    apply_workspace_patch "$GITHUB_WORKSPACE/patches/filogic/24.10/1003-openwrt-24.10-luci-wireless-mtk-mlo-ofdma-controls.patch"
+patch_dir="$GITHUB_WORKSPACE/patches/filogic/24.10"
+bash "$GITHUB_WORKSPACE/scripts/apply-patches.sh" \
+    "$patch_dir/1000-openwrt-24.10-luci-status-overview-wifi7-mlo.patch" \
+    "$patch_dir/1004-openwrt-24.10-luci-wireless-combined.patch" \
+    "$patch_dir/1002-openwrt-24.10-luci-status-overview-rate-mhz-hi.patch" \
+    "$patch_dir/1003-openwrt-24.10-luci-wireless-mtk-mlo-ofdma-controls.patch"

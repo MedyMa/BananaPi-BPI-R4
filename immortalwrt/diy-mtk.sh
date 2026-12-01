@@ -248,8 +248,8 @@ merge_package https://github.com/linkease/ddnsto-openwrt-package ddnsto-openwrt-
 merge_package https://github.com/linkease/ddnsto-openwrt-package ddnsto-openwrt-package/luci-app-ddnsto main
 popd
 
-sh "$GITHUB_WORKSPACE/scripts/fix-mihomo-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
+sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
 
 _go_values="feeds/packages/lang/golang/golang-values.mk"
 _go_feed_default="$(sed -n 's/^GO_DEFAULT_VERSION:=[[:space:]]*//p' "$_go_values" 2>/dev/null)"
@@ -271,14 +271,6 @@ fi
 if [ "$_go_default" != "$_go_feed_default" ]; then
     sed -i "s/^GO_DEFAULT_VERSION:=.*/GO_DEFAULT_VERSION:=$_go_default/" "$_go_values" || exit 1
 fi
-# AdGuardHome 1.0 requires Go 1.27.4. Backport openwrt/packages db68036b
-# while the ImmortalWrt feed still ships an earlier 1.27 patch release.
-if [ "$_go_default" = 1.27 ] && grep -Eq '^GO_VERSION_PATCH:=[0-3]?$' "$_go_recipe"; then
-    sed -i -e 's/^GO_VERSION_PATCH:=.*/GO_VERSION_PATCH:=4/' \
-        -e 's/^GO_VERSION_RC:=.*/GO_VERSION_RC:=/' \
-        -e 's/^PKG_HASH:=.*/PKG_HASH:=73cfb8571aec0c01177687db87163d46aa20e9779672772891aa17654d9a6099/' \
-        "$_go_recipe" || exit 1
-fi
 rm -rf feeds/packages/net/mosdns
 git clone --depth=1 https://github.com/sbwml/luci-app-mosdns -b v5 package/mosdns
 
@@ -286,17 +278,6 @@ mkdir -p package/OpenClash
 pushd package/OpenClash
 git clone --depth=1 https://github.com/vernesong/OpenClash
 popd
-
-for f in \
-    package/community/helloworld/simple-obfs/Makefile \
-    package/community/helloworld/shadowsocks-libev/Makefile; do
-    [ -f "$f" ] && sed -i '/^PKG_MIRROR_HASH:=/s/:=.*/:=skip/' "$f"
-done
-
-patch_makefile_dep \
-    package/openwrt-packages/adguardhome/Makefile \
-    'FRONTEND_HASH:=084bf3e00ca3e49487fc5a87270b4e1eb26617710ca6116b9e42ce90cb1ad358' \
-    'FRONTEND_HASH:=skip'
 
 f=feeds/packages/utils/containerd/Makefile
 if [ ! -f "$f" ]; then
@@ -382,36 +363,6 @@ if [ -f "$_rust_makefile" ]; then
         echo 'WARNING: rust Makefile has no llvm.download-ci-llvm flag' >&2
     fi
 fi
-
-_ssl_makefile="feeds/luci/collections/luci-ssl-openssl/Makefile"
-if [ -f "$_ssl_makefile" ] && \
-    grep -qF -- '+px5g-openssl' "$_ssl_makefile" && \
-    [ ! -d package/utils/px5g-openssl ]; then
-    sed -i 's/+px5g-openssl/+px5g-standalone/' "$_ssl_makefile"
-    grep -qF -- '+px5g-standalone' "$_ssl_makefile" || {
-        echo 'Failed to switch luci-ssl-openssl to px5g-standalone' >&2
-        exit 1
-    }
-    echo "[DIY] luci-ssl-openssl: dep px5g-openssl -> px5g-standalone"
-fi
-
-patch_makefile_dep \
-    feeds/packages/lang/python/python-ubus/Makefile \
-    'PKG_BUILD_DEPENDS:=python-setuptools/host' \
-    'PKG_BUILD_DEPENDS:=python3/host'
-patch_makefile_dep \
-    package/feeds/packages/python-ubus/Makefile \
-    'PKG_BUILD_DEPENDS:=python-setuptools/host' \
-    'PKG_BUILD_DEPENDS:=python3/host'
-
-patch_makefile_dep \
-    feeds/packages/admin/zabbix/Makefile \
-    'libnetsnmp-ssl' \
-    'libnetsnmp'
-patch_makefile_dep \
-    package/feeds/packages/zabbix/Makefile \
-    'libnetsnmp-ssl' \
-    'libnetsnmp'
 
 patch_makefile_dep \
     package/boot/uboot-mediatek/patches/450-add-bpi-r4.patch \
