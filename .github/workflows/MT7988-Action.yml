@@ -120,7 +120,6 @@ jobs:
           exit 1
         }
         cat .config
-        # The download recipe runs several submakes in one shell. Stop at the first failure.
         make -j"$(nproc)" --eval='download: private .SHELLFLAGS := -ec' download
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
