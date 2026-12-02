@@ -1,17 +1,24 @@
 #!/bin/sh
 set -eu
 
-recipe=package/community/helloworld/tuic-client/Makefile
+package_dir=package/community/helloworld/tuic-client
+recipe=$package_dir/Makefile
 [ -f "$recipe" ] || {
     echo "Missing TUIC client recipe: $recipe" >&2
     exit 1
 }
 
-# Upstream removed the v1.7.2 tag. Its release commit is still available.
-grep -qxF 'PKG_VERSION:=1.7.2' "$recipe" || exit 0
-grep -qxF 'PKG_SOURCE_URL:=https://codeload.github.com/Itsusinn/tuic/tar.gz/v$(PKG_VERSION)?' "$recipe" || exit 0
+# TUIC 2.1.0 removed the feature(ip) gate that the old feed patch deletes.
+source_sha256=d2f000280e1bdac313f459a6139049f4290f5027977db4e6b97df6b5dbfa6d4d
+grep -qxF "PKG_HASH:=$source_sha256" "$recipe" || exit 0
+old_patch=$package_dir/patches/001-Fix-rust-stable-build.patch
+patch_sha256=9f25f63aa48e7f56370fa1854f674aec7777d376985f93567f2d434a0eff8fd0
+if [ -f "$old_patch" ] && printf '%s  %s\n' "$patch_sha256" "$old_patch" | sha256sum -c --status; then
+    rm "$old_patch"
+fi
 
-sed -i \
-    -e 's|^PKG_SOURCE_URL:=.*|PKG_SOURCE_URL:=https://codeload.github.com/Itsusinn/tuic/tar.gz/14fa17c4628d60735fd396b9b1f5c6e7472dcbdd?|' \
-    -e 's|^PKG_HASH:=.*|PKG_HASH:=f383106480fe1b22237a855835876e2d253c3ee58bbba75065dce1ab5ab00d05|' \
-    "$recipe"
+# Generate BoringSSL bindings with the target musl headers.
+if ! grep -qF 'BINDGEN_EXTRA_CLANG_ARGS' "$recipe"; then
+    sed -i '/^include .*\/rust-package\.mk$/a\
+CARGO_PKG_CONFIG_VARS += BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(TOOLCHAIN_DIR) -isystem $(TOOLCHAIN_DIR)/include"' "$recipe"
+fi
