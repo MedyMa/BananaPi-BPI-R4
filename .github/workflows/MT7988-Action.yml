@@ -115,6 +115,7 @@ jobs:
       run: |
         cd openwrt
         make defconfig
+        grep -Fxq 'CONFIG_TARGET_mediatek_filogic_hwifi_a73_DEVICE_bananapi_bpi-r4=y' .config
         grep -qx 'CONFIG_PACKAGE_rpcd-mod-router-status=y' .config || {
           echo 'Independent router status package is missing from the resolved firmware configuration' >&2
           exit 1
@@ -227,7 +228,7 @@ jobs:
       id: organize
       if: ${{ steps.compile.outputs.status == 'success' && env.UPLOAD_FIRMWARE == 'true' && !cancelled() }}
       run: |
-        cd openwrt/bin/targets/mediatek/filogic_a73
+        cd openwrt/bin/targets/mediatek/filogic_hwifi_a73
         rm -rf packages *mt798* *.config *.buildinfo *.json sha256sums
         echo "FIRMWARE=$PWD" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
