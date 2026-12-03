@@ -55,7 +55,13 @@ def verify_sd(card, fit):
         size = fit.stat().st_size
         require(0 < size <= 32 * mib, "recovery FIT does not fit")
         sd.seek(parts["recovery"][0])
-        require(sd.read(size) == fit.read_bytes(), "embedded recovery differs from the published FIT")
+        embedded = sd.read(size)
+        require(embedded == fit.read_bytes(), "embedded recovery differs from the published FIT")
+        # mmc_read_vol reads 0x100 sectors before imszb walks the FIT tree.
+        require(len(embedded) >= 40 and embedded[:4] == b"\xd0\x0d\xfe\xed", "recovery FIT header")
+        tree_size = struct.unpack_from(">I", embedded, 4)[0]
+        require(40 <= tree_size <= min(size, 0x100 * 512),
+                "recovery FIT tree exceeds U-Boot's initial SD read")
         sd.seek(parts["production"][0])
         require(sd.read(4) == b"\xd0\x0d\xfe\xed", "production FIT magic")
 
