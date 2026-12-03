@@ -52,7 +52,7 @@ jobs:
             build-essential clang bison flex gawk gcc-multilib gettext git \
             libncurses-dev libssl-dev python3 python3-setuptools python3-pyelftools \
             rsync unzip zlib1g-dev swig libpython3-dev aria2 jq subversion \
-            qemu-utils ccache rename libelf-dev file patch xz-utils zstd
+            qemu-utils ccache rename libelf-dev file patch xz-utils zstd device-tree-compiler u-boot-tools
         sudo -E apt-get -qq clean
         sudo timedatectl set-timezone "${TZ:-Asia/Shanghai}" || true
 
@@ -115,6 +115,7 @@ jobs:
       run: |
         cd openwrt
         make defconfig
+        grep -Fxq 'CONFIG_TARGET_BPI_R4_SD_RECOVERY=y' .config
         grep -Fxq 'CONFIG_TARGET_mediatek_filogic_a73_DEVICE_bananapi_bpi-r4=y' .config
         grep -qx 'CONFIG_PACKAGE_rpcd-mod-router-status=y' .config || {
           echo 'Independent router status package is missing from the resolved firmware configuration' >&2
@@ -131,6 +132,7 @@ jobs:
         cd openwrt
         echo -e "$(nproc) thread compile"
         make -j$(nproc) || make -j$(($(nproc)/2 + 1)) || make -j1 V=s
+        python3 "$GITHUB_WORKSPACE/scripts/verify-r4-sd-recovery.py" bin/targets/mediatek/filogic_a73/*-bananapi_bpi-r4-sdcard.img.gz
         CCACHE_DIR="$PWD/.ccache" staging_dir/host/bin/ccache --show-stats
         du -sh .ccache
         echo "date1=$(date +'%Y.%m.%d')" >> $GITHUB_ENV
