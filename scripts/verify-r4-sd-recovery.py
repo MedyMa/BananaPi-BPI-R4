@@ -61,8 +61,11 @@ def verify_sd(card, fit):
 
 
 def check_cpio(blob):
-    expected = {"init", "sbin/init", "sbin/sysupgrade", "usr/sbin/fitblk",
-                "lib/upgrade/platform.sh", "lib/upgrade/fit.sh", "bin/busybox", "dev/console", "dev/null"}
+    directories = {"etc", "lib", "proc", "sbin", "sys", "tmp", "usr"}
+    programs = {"init", "bin/sh", "bin/busybox", "sbin/init", "sbin/procd",
+                "sbin/sysupgrade", "usr/sbin/fitblk"}
+    expected = directories | programs | {"dev/console", "dev/null", "lib/upgrade/fit.sh",
+                                         "lib/upgrade/platform.sh", "lib/upgrade/bpi-r4-sd-recovery"}
     entries = {}
     pos = 0
     while True:
@@ -83,7 +86,10 @@ def check_cpio(blob):
     for name, device in (("dev/console", (5, 1)), ("dev/null", (1, 3))):
         mode, major, minor = entries[name]
         require(stat.S_ISCHR(mode) and (major, minor) == device, name)
-    for name in ("init", "sbin/init", "sbin/sysupgrade", "usr/sbin/fitblk", "bin/busybox"):
+    for name in directories:
+        mode = entries[name][0]
+        require(stat.S_ISDIR(mode) and mode & 0o001, f"{name} is not traversable")
+    for name in programs:
         require(entries[name][0] & 0o111, f"{name} is not executable")
 
 
