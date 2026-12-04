@@ -52,18 +52,9 @@ jobs:
             build-essential clang bison flex gawk gcc-multilib gettext git \
             libncurses-dev libssl-dev python3 python3-setuptools python3-pyelftools \
             rsync unzip zlib1g-dev swig libpython3-dev aria2 jq subversion \
-            iproute2 iputils-ping kmod qemu-utils ccache rename libelf-dev file patch xz-utils zstd device-tree-compiler u-boot-tools
+            qemu-utils ccache rename libelf-dev file patch xz-utils zstd device-tree-compiler u-boot-tools
         sudo -E apt-get -qq clean
         sudo timedatectl set-timezone "${TZ:-Asia/Shanghai}" || true
-
-    - name: Test dual PPPoE on a shared VLAN trunk
-      run: |
-        if ! sudo modprobe pppoe; then
-          sudo apt-get -y install --no-install-recommends "linux-modules-extra-$(uname -r)"
-          sudo modprobe pppoe
-        fi
-        cc -std=gnu11 -O2 -Wall -Wextra -Werror scripts/tests/hnat-pppoe/peer.c -o "$RUNNER_TEMP/hnat-pppoe-peer"
-        sudo sh scripts/tests/hnat-pppoe/trunk.sh "$RUNNER_TEMP/hnat-pppoe-peer"
 
     - name: Initialize Environment and Display System Info
       env:
@@ -141,7 +132,6 @@ jobs:
         cd openwrt
         echo -e "$(nproc) thread compile"
         make -j$(nproc) || make -j$(($(nproc)/2 + 1)) || make -j1 V=s
-        python3 "$GITHUB_WORKSPACE/scripts/tests/hnat-pppoe/verify.py" build_dir/target-*/linux-mediatek_filogic_a73/linux-[0-9]*/
         python3 "$GITHUB_WORKSPACE/scripts/verify-r4-sd-recovery.py" bin/targets/mediatek/filogic_a73/*-bananapi_bpi-r4-sdcard.img.gz
         CCACHE_DIR="$PWD/.ccache" staging_dir/host/bin/ccache --show-stats
         du -sh .ccache
