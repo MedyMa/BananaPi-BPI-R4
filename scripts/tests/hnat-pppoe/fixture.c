@@ -122,6 +122,7 @@ static bool hnat_vlan_fields(struct foe_entry *e, u16 **a, u16 **b, u16 **proto)
 	return true;
 }
 struct hnat_owner {
+	bool prefill;
 	struct net_device *rx_dev, *tx_dev;
 	u64 rx_cookie, tx_cookie;
 	struct foe_entry identity;
@@ -158,7 +159,12 @@ static void drain_final_locked(struct mtk_hnat *h, u32 ppe, u32 slot)
 	if (h->account->ppe[ppe].slots[slot].owner && h->foe_table_cpu[ppe][slot].bfib1.state == BIND)
 		final_read[slot]++;
 }
-static void retire_locked(struct hnat_account_ppe *p, struct hnat_slot *s) { assert(p->lock); s->owner = NULL; }
+static void retire_locked(struct hnat_account_ppe *p, struct hnat_slot *s)
+{
+	assert(p->lock);
+	s->prepared = false;
+	s->owner = NULL;
+}
 
 #include "production.h"
 
@@ -201,6 +207,7 @@ static void sessions(void)
 	struct net_device b = a, lan = { .running = true, .reg_state = NETREG_REGISTERED, .netdev_ops = &ops };
 	u64 old = hnat_pppoe_new_cookie(31), other = hnat_pppoe_new_cookie(31), next = hnat_pppoe_new_cookie(31);
 	struct hnat_owner down = { .rx_dev = &a, .rx_cookie = old }, up = { .tx_dev = &b, .tx_cookie = other };
+	struct hnat_owner pending = { .prefill = true, .rx_dev = &a, .rx_cookie = old };
 	struct sk_buff skb = { .dev = &lan, .skb_iif = 1 };
 	struct hnat_accounting delta = { .bytes = 8192, .packets = 8 };
 	struct hlist_head bucket = {};
@@ -222,7 +229,7 @@ static void sessions(void)
 	assert(!pppoe_owner_current(&down) && !pppoe_can_publish(&down, &skb, &lan, old, 0));
 	owner_update_vifs(&down, &delta);
 	assert(a.stats.rx_bytes == 8192);
-	h.account = &ctx; slots[0].owner = &down; slots[1].owner = &up; slots[2].owner = &down;
+	h.account = &ctx; slots[0].owner = &down; slots[1].owner = &up; slots[2].owner = &pending;
 	h.foe_table_cpu[0][0].bfib1.state = h.foe_table_cpu[0][1].bfib1.state = BIND;
 	slots[2].prepared = true; shadow.list.item = &shadow; bucket.first = &shadow.list;
 	for (u32 i = 0; i < 3; i++) pppoe_retire_slot(&h, 0, i, old);
