@@ -119,6 +119,10 @@ configure_luci() {
     if ! git apply --reverse --check "$overview" >/dev/null 2>&1; then
         git apply "$overview"
     fi
+    local station_patch="$patch_dir/1030-mtwifi-overview-station-host.patch"
+    if ! git apply --reverse --check "$station_patch" 2>/dev/null; then
+        git apply "$station_patch" || return 1
+    fi
     grep -qx 'CONFIG_PACKAGE_mtwifi-scripts=y' .config || return 0
     [ "${#wireless[@]}" -eq 10 ] || {
         echo 'Incomplete MTK wireless LuCI patch series' >&2
