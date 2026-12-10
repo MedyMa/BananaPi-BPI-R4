@@ -225,6 +225,11 @@ rm -rf -- "$_mtk_source_root/package/community/package/openwrt-packages/adguardh
 rm -rf -- "$_mtk_source_root/package/openwrt-packages/adguardhome"
 merge_package https://github.com/kenzok8/jell jell/adguardhome
 git clone --depth=1 --single-branch --branch main https://github.com/MedyMa/luci-app.git luci-app
+if [[ -n "${LUCI_REVISION:-}" ]]; then
+    [[ "$LUCI_REVISION" =~ ^[0-9a-f]{40}$ ]] || exit 1
+    git -C luci-app fetch --depth=1 origin "$LUCI_REVISION" || exit 1
+    git -C luci-app checkout --detach "$LUCI_REVISION" || exit 1
+fi
 echo "MedyMa LuCI source: $(git -C luci-app rev-parse HEAD)"
 mkdir -p "$_mtk_source_root/package/openwrt-packages"
 mtk_luci_packages=(

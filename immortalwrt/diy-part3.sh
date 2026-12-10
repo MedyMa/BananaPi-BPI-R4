@@ -56,15 +56,19 @@ merge_package https://github.com/kenzok8/jell jell/adguardhome
 merge_package "-b master https://github.com/immortalwrt/packages" packages/net/samba4 ../../feeds/packages/net
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/ddnsto
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/luci-app-ddnsto
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-fan
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-adguardhome
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-modemband
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-sfp-status
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-turboacc-mtk
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-traffic
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-unifi
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-hqos-mtk
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/rpcd-mod-router-status
+git clone --depth=1 --single-branch --branch main https://github.com/MedyMa/luci-app.git luci-app || exit 1
+if [[ -n "${LUCI_REVISION:-}" ]]; then
+    [[ "$LUCI_REVISION" =~ ^[0-9a-f]{40}$ ]] || exit 1
+    git -C luci-app fetch --depth=1 origin "$LUCI_REVISION" || exit 1
+    git -C luci-app checkout --detach "$LUCI_REVISION" || exit 1
+fi
+git -C luci-app log -1 --format='MedyMa LuCI source %H'
+mkdir -p package/openwrt-packages
+for package in luci-app-fan luci-app-adguardhome luci-app-modemband luci-app-sfp-status \
+    luci-app-turboacc-mtk luci-app-traffic luci-app-unifi luci-app-hqos-mtk rpcd-mod-router-status; do
+    mv "luci-app/Luci-app/$package" package/openwrt-packages/ || exit 1
+done
+rm -rf luci-app
 if [ ! -f package/openwrt-packages/rpcd-mod-router-status/Makefile ] || \
    [ ! -f package/openwrt-packages/rpcd-mod-router-status/root/etc/init.d/router-status ]; then
     echo "Independent router status package was not fetched" >&2
