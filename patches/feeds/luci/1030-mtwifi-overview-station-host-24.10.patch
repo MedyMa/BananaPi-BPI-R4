@@ -177,10 +177,11 @@
  }
  
  const methods = {
-@@ -816,29 +697,8 @@
+@@ -815,30 +696,13 @@
+ 	},
  
  	getWifiStationHints: {
- 		call: function() {
+-		call: function() {
 -			const hosthints = appendWifiStationNeighborHints(getWifiStationLeaseHints());
 -			const aliases = getWifiStationMloAliases();
 -			let result = {};
@@ -204,8 +205,13 @@
 -			}
 -
 -			return result;
++		call: function(request) {
 +			const bus = connect();
-+			return bus ? (bus.call('luci.unifi', 'station_hints', {}) ?? {}) : {};
++			if (!bus)
++				return {};
++			return bus.defer('luci.unifi', 'station_hints', {}, (rc, data) => {
++				request.reply(rc == 0 ? (data ?? {}) : {});
++			}) ?? {};
  		}
  	},
  
