@@ -230,6 +230,32 @@ jobs:
           }
           core.info(`Kept ${Math.min(keep, runs.length)} completed runs; deleted ${Math.max(0, runs.length - keep)}`);
 
+    - name: Collect the target-built rpcd wireless module
+      if: steps.compile.outputs.status == 'success'
+      working-directory: ./openwrt
+      run: |
+        set -euo pipefail
+        dest="$RUNNER_TEMP/r4-rpcd-iwinfo"
+        mkdir -p "$dest"
+        mapfile -d '' -t pkgs < <(find bin -type f -name 'rpcd-mod-iwinfo-[0-9]*.apk' -print0)
+        test "${#pkgs[@]}" -gt 0
+        file="${pkgs[0]}"
+        for pkg in "${pkgs[@]}"; do
+          test "${pkg##*/}" = "${file##*/}"
+          cmp -- "$file" "$pkg"
+        done
+        cp -- "$file" "$dest/"
+        printf 'source=%s\nworkflow=%s\ntarget=mediatek/filogic_a73\n' "$SOURCE_SHA" "$GITHUB_SHA" > "$dest/BUILD-INFO"
+        (cd "$dest" && sha256sum -- *.apk BUILD-INFO > SHA256SUMS)
+
+    - name: Upload the target-built rpcd wireless module
+      if: steps.compile.outputs.status == 'success'
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: rpcd-mod-iwinfo-filogic-a73-${{ env.SOURCE_SHA }}
+        path: ${{ runner.temp }}/r4-rpcd-iwinfo/
+        if-no-files-found: error
+
     - name: Organize and Rename Files
       id: organize
       if: ${{ steps.compile.outputs.status == 'success' && env.UPLOAD_FIRMWARE == 'true' && !cancelled() }}
