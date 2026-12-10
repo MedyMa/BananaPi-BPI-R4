@@ -76,8 +76,6 @@ jobs:
       run: |
         git clone --filter=blob:none --single-branch -c core.abbrev=7 $REPO_URL -b $REPO_BRANCH openwrt
         cd openwrt
-        rm -rf feeds.conf.default
-        cp -f $GITHUB_WORKSPACE/patches/filogic/feeds.conf.default feeds.conf.default
         if [[ -n "$SOURCE_REVISION" ]]; then
           [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$SOURCE_REVISION" HEAD
@@ -85,6 +83,7 @@ jobs:
         fi
         if [[ -n "$LUCI_REVISION" ]]; then [[ "$LUCI_REVISION" =~ ^[0-9a-f]{40}$ ]]; fi
         git log -1 --format='Firmware source %H'
+        cp -f "$GITHUB_WORKSPACE/patches/filogic/feeds.conf.default" feeds.conf.default
         echo "SOURCE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
         git log --pretty=tformat:"%h" -n1 tools toolchain || echo "No toolchain history"
 
