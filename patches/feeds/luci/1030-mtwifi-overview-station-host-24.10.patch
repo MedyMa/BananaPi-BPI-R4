@@ -1,41 +1,211 @@
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
-@@ -7,4 +7,22 @@
- 'require rpc';
- 'require firewall';
-+
-+const callStationHints = rpc.declare({
-+	object: 'luci.unifi',
-+	method: 'station_hints',
-+	expect: { '': {} }
-+});
-+
-+function stationHost(hosts, aliases, mac) {
-+	const hint = aliases[mac.toUpperCase()];
-+	if (hint?.source_mac) {
-+		return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0], ipv6: hint.ip6addrs?.[0] };
-+	}
-+	return {
-+		name: hosts.getHostnameByMACAddr(mac),
-+		ipv4: hosts.getIPAddrByMACAddr(mac),
-+		ipv6: hosts.getIP6AddrByMACAddr(mac)
-+	};
-+}
+@@ -26,8 +26,8 @@
+ 	}),
  
- return baseclass.extend({
-@@ -188,4 +206,5 @@
- 			firewall.getZones(),
- 			L.hasSystemFeature('wifi') ? L.resolveDefault(uci.load('wireless')) : L.resolveDefault(),
-+			L.resolveDefault(callStationHints(), {}),
- 		]).then(L.bind(function(data) {
- 			var tasks = [],
-@@ -257,7 +276,6 @@
- 			for (var k = 0; k < networks[i].assoclist.length; k++) {
- 				var bss = networks[i].assoclist[k],
--				    name = hosthints.getHostnameByMACAddr(bss.mac),
--				    ipv4 = hosthints.getIPAddrByMACAddr(bss.mac),
--				    ipv6 = hosthints.getIP6AddrByMACAddr(bss.mac);
-+				    host = stationHost(hosthints, data[7], bss.mac),
-+				    name = host.name, ipv4 = host.ipv4, ipv6 = host.ipv6;
+ 	callWifiStationHints: rpc.declare({
+-		object: 'luci',
+-		method: 'getWifiStationHints',
++		object: 'luci.unifi',
++		method: 'station_hints',
+ 		expect: { '': {} }
+ 	}),
  
- 				var icon;
+@@ -73,30 +73,14 @@
+ 		return s;
+ 	},
+ 
+-	getStationHint: function(hosthints, stationhints, mac) {
+-		var alias = stationhints[(mac || '').toUpperCase()] || stationhints[mac] || null,
+-		    source_mac = alias ? alias.source_mac : null,
+-		    name = hosthints.getHostnameByMACAddr(mac),
+-		    ipv4 = hosthints.getIPAddrByMACAddr(mac),
+-		    ipv6 = hosthints.getIP6AddrByMACAddr(mac);
+-
+-		if (!name && alias)
+-			name = alias.name || (source_mac ? hosthints.getHostnameByMACAddr(source_mac) : null);
+-
+-		if (!ipv4 && alias)
+-			ipv4 = L.toArray(alias.ipaddrs || alias.ipv4)[0] || (source_mac ? hosthints.getIPAddrByMACAddr(source_mac) : null);
+-
+-		if (!ipv6 && alias)
+-			ipv6 = L.toArray(alias.ip6addrs || alias.ipv6)[0] || (source_mac ? hosthints.getIP6AddrByMACAddr(source_mac) : null);
+-
+-		if (name == '?')
+-			name = null;
+-
++	getStationHint: function(hosts, aliases, mac) {
++		var hint = aliases[mac.toUpperCase()];
++		if (hint && hint.source_mac)
++			return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0], ipv6: hint.ip6addrs?.[0] };
+ 		return {
+-			name: name,
+-			ipv4: ipv4,
+-			ipv6: ipv6,
+-			source_mac: source_mac
++			name: hosts.getHostnameByMACAddr(mac),
++			ipv4: hosts.getIPAddrByMACAddr(mac),
++			ipv6: hosts.getIP6AddrByMACAddr(mac)
+ 		};
+ 	},
+ 
+--- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -44,125 +44,6 @@
+ 		}
+ 	}
+ 	return version;
+-}
+-
+-function normalizeMac(mac) {
+-	return mac ? uc(mac) : '';
+-}
+-
+-function getHostHintByMac(hints, mac) {
+-	let key = normalizeMac(mac);
+-
+-	if (!length(key))
+-		return null;
+-
+-	return hints?.[key] ?? hints?.[lc(key)] ?? null;
+-}
+-
+-function getWifiStationMloAliases() {
+-	let aliases = {};
+-	let fd = popen('logread 2>/dev/null');
+-
+-	if (!fd)
+-		return aliases;
+-
+-	for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+-		let link = null;
+-		let mld = null;
+-		let m = match(line, /mld\(sta_idx=[0-9]+,addr=([0-9A-Fa-f:]{17})\).*link\(([0-9A-Fa-f:]{17})\)/);
+-
+-		if (m) {
+-			mld = normalizeMac(m[1]);
+-			link = normalizeMac(m[2]);
+-		}
+-		else if ((m = match(line, /mac=([0-9A-Fa-f:]{17}), mld\(sta_idx=[0-9]+,addr=([0-9A-Fa-f:]{17})\)/)) != null) {
+-			link = normalizeMac(m[1]);
+-			mld = normalizeMac(m[2]);
+-		}
+-
+-		if (length(link) && length(mld) && link != mld)
+-			aliases[link] = mld;
+-	}
+-
+-	fd.close();
+-
+-	return aliases;
+-}
+-
+-function pushUniqueAddress(addrs, addr) {
+-	if (!addr)
+-		return addrs;
+-
+-	addrs ??= [];
+-
+-	for (let existing in addrs)
+-		if (existing == addr)
+-			return addrs;
+-
+-	push(addrs, addr);
+-
+-	return addrs;
+-}
+-
+-function getWifiStationLeaseHints() {
+-	let hints = {};
+-	let fd = open('/tmp/dhcp.leases', 'r');
+-
+-	if (!fd)
+-		return hints;
+-
+-	for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+-		let fields = split(trim(line), ' ');
+-		let mac = normalizeMac(fields[1]);
+-		let ip = fields[2];
+-		let name = fields[3];
+-
+-		if (!length(mac))
+-			continue;
+-
+-		hints[mac] ??= {};
+-
+-		if (name && name != '*')
+-			hints[mac].name ??= name;
+-
+-		if (ip && ip != '*')
+-			hints[mac].ipaddrs = pushUniqueAddress(hints[mac].ipaddrs, ip);
+-	}
+-
+-	fd.close();
+-
+-	return hints;
+-}
+-
+-function appendWifiStationNeighborHints(hints) {
+-	let fd = popen('ip neigh show 2>/dev/null; ip -6 neigh show 2>/dev/null');
+-
+-	if (!fd)
+-		return hints;
+-
+-	for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+-		let m = match(trim(line), /^(\S+)\s+dev\s+\S+\s+lladdr\s+([0-9A-Fa-f:]{17})\s+/);
+-
+-		if (!m)
+-			continue;
+-
+-		let addr = m[1];
+-		let mac = normalizeMac(m[2]);
+-
+-		if (!length(mac))
+-			continue;
+-
+-		hints[mac] ??= {};
+-
+-		if (match(addr, /:/))
+-			hints[mac].ip6addrs = pushUniqueAddress(hints[mac].ip6addrs, addr);
+-		else
+-			hints[mac].ipaddrs = pushUniqueAddress(hints[mac].ipaddrs, addr);
+-	}
+-
+-	fd.close();
+-
+-	return hints;
+ }
+ 
+ const methods = {
+@@ -816,29 +697,8 @@
+ 
+ 	getWifiStationHints: {
+ 		call: function() {
+-			const hosthints = appendWifiStationNeighborHints(getWifiStationLeaseHints());
+-			const aliases = getWifiStationMloAliases();
+-			let result = {};
+-
+-			for (let link, source in aliases) {
+-				let hint = hosthints?.[source] ?? hosthints?.[lc(source)] ?? null;
+-
+-				if (!hint)
+-					continue;
+-
+-				result[link] = { source_mac: source };
+-
+-				if (hint.name)
+-					result[link].name = hint.name;
+-
+-				if (hint.ipaddrs || hint.ipv4)
+-					result[link].ipaddrs = hint.ipaddrs || hint.ipv4;
+-
+-				if (hint.ip6addrs || hint.ipv6)
+-					result[link].ip6addrs = hint.ip6addrs || hint.ipv6;
+-			}
+-
+-			return result;
++			const bus = connect();
++			return bus ? (bus.call('luci.unifi', 'station_hints', {}) ?? {}) : {};
+ 		}
+ 	},
+ 
