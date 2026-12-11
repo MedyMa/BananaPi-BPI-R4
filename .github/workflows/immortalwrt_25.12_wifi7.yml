@@ -4,21 +4,12 @@ on:
   schedule:
     - cron: '0 16 * * *'
   workflow_dispatch:
-    inputs:
-      source_revision:
-        description: Firmware source commit (full SHA, optional)
-        type: string
-      luci_revision:
-        description: MedyMa LuCI commit (full SHA, optional)
-        type: string
 
 permissions:
   actions: write
   contents: write
 
 env:
-  SOURCE_REVISION: ${{ inputs.source_revision }}
-  LUCI_REVISION: ${{ inputs.luci_revision }}
   REPO_URL: https://github.com/MedyMa/immortalwrt-mt798x-25.12
   REPO_BRANCH: main
   CONFIG_FILE: immortalwrt/MTK/defconfig
@@ -75,13 +66,6 @@ jobs:
       run: |
         git clone --filter=blob:none --single-branch -c core.abbrev=7 $REPO_URL -b $REPO_BRANCH openwrt
         cd openwrt
-        if [[ -n "$SOURCE_REVISION" ]]; then
-          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$SOURCE_REVISION" HEAD
-          git checkout --detach "$SOURCE_REVISION"
-        fi
-        if [[ -n "$LUCI_REVISION" ]]; then [[ "$LUCI_REVISION" =~ ^[0-9a-f]{40}$ ]]; fi
-        git log -1 --format='Firmware source %H'
         echo "SOURCE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
         git log --pretty=tformat:"%h" -n1 tools toolchain || echo "No toolchain history"
 
