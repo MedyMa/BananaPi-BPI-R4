@@ -241,45 +241,35 @@ jobs:
           }
           core.info(`Kept ${Math.min(keep, runs.length)} completed runs; deleted ${Math.max(0, runs.length - keep)}`);
 
-    - name: Organize and Rename Files
+    - name: Prepare verified release files
       id: organize
-      if: ${{ steps.compile.outputs.status == 'success' && env.UPLOAD_FIRMWARE == 'true' && !cancelled() }}
-      run: |
-        cd openwrt/bin/targets/mediatek/filogic_a73
-        rm -rf packages *mt798* *.config *.buildinfo *.json sha256sums
-        echo "FIRMWARE=$PWD" >> $GITHUB_ENV
-        echo "status=success" >> $GITHUB_OUTPUT
+      if: ${{ steps.compile.outputs.status == 'success' && (env.UPLOAD_FIRMWARE == 'true' || env.UPLOAD_RELEASE == 'true') && !cancelled() }}
+      run: bash scripts/prepare-r4-release.sh
 
     - name: Upload the firmware to github
       uses: actions/upload-artifact@v7.0.1
-      if: steps.organize.outputs.status == 'success' && !cancelled()
+      if: steps.organize.outcome == 'success' && env.UPLOAD_FIRMWARE == 'true' && !cancelled()
       with:
-        name: ${{ env.date1 }}_${{ env.OPENWRT_NAME }}_${{ env.OPENWRT_DEVICE }}_wifi7-${{ env.OPENWRT_LINE }}
-        path: ${{ env.FIRMWARE }}
-
-    - name: Generate release tags
-      id: tag
-      if: steps.compile.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
-      run: |
-        echo "release_tag=${{ env.date1 }}-${{ env.OPENWRT_NAME }}_${{ env.OPENWRT_DEVICE }}_wifi7-${{ env.OPENWRT_LINE }}" >> $GITHUB_OUTPUT
-        echo "📥 BPI-R4 BE14 WiFi7 固件" > release.txt
-        echo "Target line: ${{ env.OPENWRT_LINE }}" >> release.txt
-        echo "Wireless: mt_wifi7 / HWIFI; BE14000-20260721" >> release.txt
-        echo "status=success" >> $GITHUB_OUTPUT
+        name: ${{ steps.organize.outputs.release_tag }}
+        path: ${{ steps.organize.outputs.firmware_dir }}
+        if-no-files-found: error
 
     - name: Publish to release
+      id: publish
       uses: softprops/action-gh-release@v3
-      if: steps.tag.outputs.status == 'success' && !cancelled()
+      if: steps.organize.outcome == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        files: ${{ env.FIRMWARE }}/*
-        name: ${{ steps.tag.outputs.release_tag }}
-        tag_name: ${{ steps.tag.outputs.release_tag }}
-        body_path: release.txt
+        files: ${{ steps.organize.outputs.firmware_dir }}/*
+        name: ${{ steps.organize.outputs.release_tag }}
+        tag_name: ${{ steps.organize.outputs.release_tag }}
+        target_commitish: ${{ github.sha }}
+        body_path: ${{ steps.organize.outputs.release_body }}
+        fail_on_unmatched_files: true
 
     - name: 删除旧的Releases
-      if: steps.tag.outputs.status == 'success' && !cancelled()
+      if: steps.publish.outcome == 'success' && !cancelled()
       uses: MedyMa/delete-older-releases@v0.3.4
 
       with:

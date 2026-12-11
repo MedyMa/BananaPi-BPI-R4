@@ -230,7 +230,12 @@ if [[ -n "${LUCI_REVISION:-}" ]]; then
     git -C luci-app fetch --depth=1 origin "$LUCI_REVISION" || exit 1
     git -C luci-app checkout --detach "$LUCI_REVISION" || exit 1
 fi
-echo "MedyMa LuCI source: $(git -C luci-app rev-parse HEAD)"
+_luci_sha=$(git -C luci-app rev-parse --verify 'HEAD^{commit}') || exit 1
+[[ "$_luci_sha" =~ ^[0-9a-f]{40}$ && ( -z "${LUCI_REVISION:-}" || "$_luci_sha" == "$LUCI_REVISION" ) ]] || exit 1
+printf 'MedyMa LuCI source: %s\n' "$_luci_sha"
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+    printf 'MEDYMA_LUCI_SHA=%s\n' "$_luci_sha" >> "$GITHUB_ENV" || exit 1
+fi
 mkdir -p "$_mtk_source_root/package/openwrt-packages"
 mtk_luci_packages=(
     luci-app-fan luci-app-sfp-status luci-app-adguardhome luci-app-unifi
