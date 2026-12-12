@@ -11,7 +11,16 @@
  		expect: { '': {} }
  	}),
  
-@@ -73,30 +73,14 @@
+@@ -34,4 +34,6 @@
+ 	wifirate: function(rt) {
+-		if (!rt || rt.rate == null || rt.rate <= 0)
+-			return '-';
++		if (!rt || !Number.isFinite(rt.rate) || rt.rate <= 0) {
++			const issue = rt?.rate_issue;
++			return issue === 'mu_no_ru' ? '— (MU · RU ?)' : issue === 'tb_no_ru' ? '— (TB · RU ?)' : '—';
++		}
+ 
+@@ -73,30 +75,14 @@
  		return s;
  	},
  
@@ -34,10 +43,10 @@
 -		if (name == '?')
 -			name = null;
 -
-+	getStationHint: function(hosts, aliases, mac) {
++	getStationHint: function(hosts, aliases, mac, iface, ssid) {
 +		var hint = aliases[mac.toUpperCase()];
-+		if (hint && hint.source_mac)
-+			return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0], ipv6: hint.ip6addrs?.[0] };
++		if (hint?.source_mac && hint.ifname === iface && hint.ssid === ssid)
++			return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0] || (hint.ip_hint ? '≈ ' + hint.ip_hint : null), ipv6: hint.ip6addrs?.[0] };
  		return {
 -			name: name,
 -			ipv4: ipv4,
@@ -49,6 +58,12 @@
  		};
  	},
  
+@@ -321,3 +307,3 @@
+ 				var bss = networks[i].assoclist[k],
+-				    host = this.getStationHint(hosthints, stationhints, bss.mac),
++				    host = this.getStationHint(hosthints, stationhints, bss.mac, networks[i].getIfname(), networks[i].getActiveSSID()),
+ 				    name = host.name,
+diff --git a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 --- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 @@ -44,125 +44,6 @@

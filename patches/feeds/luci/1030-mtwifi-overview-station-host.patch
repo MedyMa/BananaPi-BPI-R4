@@ -10,10 +10,10 @@
 +	expect: { '': {} }
 +});
 +
-+function stationHost(hosts, aliases, mac) {
++function stationHost(hosts, aliases, mac, iface, ssid) {
 +	const hint = aliases[mac.toUpperCase()];
-+	if (hint?.source_mac) {
-+		return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0], ipv6: hint.ip6addrs?.[0] };
++	if (hint?.source_mac && hint.ifname === iface && hint.ssid === ssid) {
++		return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0] || (hint.ip_hint ? '≈ ' + hint.ip_hint : null), ipv6: hint.ip6addrs?.[0] };
 +	}
 +	return {
 +		name: hosts.getHostnameByMACAddr(mac),
@@ -23,18 +23,25 @@
 +}
  
  return baseclass.extend({
-@@ -199,4 +217,5 @@
+@@ -28,2 +46,6 @@
+ 	wifirate(rate) {
++		if (!rate || !Number.isFinite(rate.rate) || rate.rate <= 0) {
++			const issue = rate?.rate_issue;
++			return issue === 'mu_no_ru' ? '— (MU · RU ?)' : issue === 'tb_no_ru' ? '— (TB · RU ?)' : '—';
++		}
+ 		let s = `${rate.rate / 1000}\xa0${_('Mbit/s')}, ${rate.mhz}\xa0${_('MHz')}`;
+@@ -199,4 +221,5 @@
  			firewall.getZones(),
  			L.hasSystemFeature('wifi') ? L.resolveDefault(uci.load('wireless')) : L.resolveDefault(),
 +			L.resolveDefault(callStationHints(), {}),
  		]).then(L.bind(data => {
  			const tasks = [];
-@@ -267,7 +286,5 @@
+@@ -267,7 +290,5 @@
  			for (let k = 0; k < networks[i].assoclist.length; k++) {
  				const bss = networks[i].assoclist[k];
 -				const name = hosthints.getHostnameByMACAddr(bss.mac);
 -				const ipv4 = hosthints.getIPAddrByMACAddr(bss.mac);
 -				const ipv6 = hosthints.getIP6AddrByMACAddr(bss.mac);
-+				const { name, ipv4, ipv6 } = stationHost(hosthints, data[7], bss.mac);
++				const { name, ipv4, ipv6 } = stationHost(hosthints, data[7], bss.mac, networks[i].getIfname(), networks[i].getActiveSSID());
  
  				let icon;
