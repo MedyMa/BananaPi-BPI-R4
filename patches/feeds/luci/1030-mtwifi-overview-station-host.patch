@@ -13,7 +13,7 @@
 +function stationHost(hosts, aliases, mac, iface, ssid) {
 +	const hint = aliases[mac.toUpperCase()];
 +	if (hint?.source_mac && hint.ifname === iface && hint.ssid === ssid) {
-+		return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0] || (hint.ip_hint ? '≈ ' + hint.ip_hint : null), ipv6: hint.ip6addrs?.[0] };
++		return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0] || hint.ip_hint || null, ipv6: hint.ip6addrs?.[0] };
 +	}
 +	return {
 +		name: hosts.getHostnameByMACAddr(mac),
