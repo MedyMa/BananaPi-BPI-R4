@@ -339,6 +339,7 @@ if grep -q '^define Package/weechat-minimal$' feeds/packages/net/weechat/Makefil
         ' +weechat ' ' +weechat-minimal '
     ./scripts/feeds update -i luci
 fi
+sh "$GITHUB_WORKSPACE/scripts/fix-mosquitto-source.sh" || exit 1
 ./scripts/feeds install -a
 ./scripts/feeds install c-ares udns
 for package in "${mtk_luci_packages[@]}"; do
