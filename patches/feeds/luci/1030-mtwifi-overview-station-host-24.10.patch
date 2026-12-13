@@ -6,7 +6,7 @@
 +'require tools.stationhints as stationHints';
  'require uci';
  'require fs';
-@@ -26,13 +27,9 @@
+@@ -26,14 +27,10 @@
  	}),
  
 -	callWifiStationHints: rpc.declare({
@@ -23,7 +23,9 @@
 +			return issue === 'mu_no_ru' ? '— (MU · RU ?)' : issue === 'tb_no_ru' ? '— (TB · RU ?)' : '—';
 +		}
  
- 		var s = '%.1f\xa0%s'.format(rt.rate / 1000, _('Mbit/s')),
+-		var s = '%.1f\xa0%s'.format(rt.rate / 1000, _('Mbit/s')),
++		var s = (rt.eht === true ? '%s\xa0%s' : '%.1f\xa0%s').format(rt.rate / 1000, _('Mbit/s')),
+ 		    ht = rt.ht, vht = rt.vht,
 @@ -72,31 +69,4 @@
  
  		return s;
