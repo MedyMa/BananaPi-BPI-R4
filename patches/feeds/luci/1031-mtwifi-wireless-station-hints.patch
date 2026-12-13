@@ -139,15 +139,6 @@
 +					stationHints.fetch(),
  					network.getWifiDevices()
  				    ];
---- a/package/mtk/applications/luci-app-mtwifi-cfg/Makefile
-+++ b/package/mtk/applications/luci-app-mtwifi-cfg/Makefile
-@@ -12,5 +12,5 @@
- 
- PKG_VERSION:=1
--PKG_RELEASE:=11
-+PKG_RELEASE:=12
- 
- # LuCI preserves checkout modes when copying these public resources.
 --- /dev/null
 +++ b/feeds/luci/modules/luci-base/htdocs/luci-static/resources/tools/stationhints.js
 @@ -0,0 +1,34 @@
