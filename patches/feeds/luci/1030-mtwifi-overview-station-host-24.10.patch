@@ -63,6 +63,21 @@
 -				    host = this.getStationHint(hosthints, stationhints, bss.mac),
 +				    host = this.getStationHint(hosthints, stationhints, bss.mac, networks[i].getIfname(), networks[i].getActiveSSID()),
  				    name = host.name,
+@@ -327,3 +313,4 @@
+ 				var icon;
+-				var q = Math.min((bss.signal + 110) / 70 * 100, 100);
++				var hasSignal = Number.isFinite(bss.signal) && bss.signal < 0 && bss.signal > -127;
++				const q = hasSignal ? Math.max(0, Math.min((bss.signal + 110) / 70 * 100, 100)) : 0;
+ 				if (q == 0)
+@@ -341,3 +328,7 @@
+
+-				if (bss.noise) {
++				if (!hasSignal) {
++					sig_value = '—';
++					sig_title = _('Signal');
++				}
++				else if (Number.isFinite(bss.noise) && bss.noise >= -128 && bss.noise < bss.signal) {
+ 					sig_value = '%d/%d\xa0%s'.format(bss.signal, bss.noise, _('dBm'));
 diff --git a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 --- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci

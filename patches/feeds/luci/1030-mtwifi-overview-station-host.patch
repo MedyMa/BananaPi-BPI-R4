@@ -36,7 +36,7 @@
 +			L.resolveDefault(callStationHints(), {}),
  		]).then(L.bind(data => {
  			const tasks = [];
-@@ -267,7 +290,5 @@
+@@ -267,10 +290,9 @@
  			for (let k = 0; k < networks[i].assoclist.length; k++) {
  				const bss = networks[i].assoclist[k];
 -				const name = hosthints.getHostnameByMACAddr(bss.mac);
@@ -45,3 +45,17 @@
 +				const { name, ipv4, ipv6 } = stationHost(hosthints, data[7], bss.mac, networks[i].getIfname(), networks[i].getActiveSSID());
  
  				let icon;
+-				const q = Math.min((bss.signal + 110) / 70 * 100, 100);
++				const hasSignal = Number.isFinite(bss.signal) && bss.signal < 0 && bss.signal > -127;
++				const q = hasSignal ? Math.max(0, Math.min((bss.signal + 110) / 70 * 100, 100)) : 0;
+ 				if (q == 0)
+ 					icon = L.resource('icons/signal-000-000.svg');
+@@ -287,3 +309,7 @@
+
+-				if (bss.noise) {
++				if (!hasSignal) {
++					sig_value = '—';
++					sig_title = _('Signal');
++				}
++				else if (Number.isFinite(bss.noise) && bss.noise >= -128 && bss.noise < bss.signal) {
+ 					sig_value = '%d/%d\xa0%s'.format(bss.signal, bss.noise, _('dBm'));
