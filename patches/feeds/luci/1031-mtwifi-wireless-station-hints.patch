@@ -1,0 +1,187 @@
+--- a/feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
++++ b/feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
+@@ -7,4 +7,5 @@
+ 'require rpc';
+ 'require uci';
++'require tools.stationhints as stationHints';
+ 'require form';
+ 'require network';
+@@ -724,5 +725,5 @@
+ 
+ 		const table = document.querySelector('#wifi_assoclist_table');
+-		const hosts = data[0];
++		const [hosts, aliases] = data[0];
+ 		let trows = [];
+ 		const radios = data[3];
+@@ -731,16 +732,5 @@
+ 		radios.forEach(zone => {
+ 			const bss = zone;
+-			const name = hosts.getHostnameByMACAddr(bss.mac);
+-			const ipv4 = hosts.getIPAddrByMACAddr(bss.mac);
+-			const ipv6 = hosts.getIP6AddrByMACAddr(bss.mac);
+-
+-			let hint;
+-
+-			if (name && ipv4 && ipv6)
+-				hint = `${'%h'.format(name)} <span class="hide-xs">(${ipv4}, ${ipv6})</span>`;
+-			else if (name && (ipv4 ?? ipv6))
+-				hint = `${'%h'.format(name)} <span class="hide-xs">(${ipv4 || ipv6})</span>`;
+-			else
+-				hint = name || ipv4 || ipv6 || '?';
++			const hint = stationHints.render(hosts, aliases, bss.mac, bss.network);
+ 
+ 			let row = [
+@@ -2618,5 +2608,8 @@
+ 		return m.render().then(L.bind(function(m, nodes) {
+ 			poll.add(L.bind(function() {
+-				const tasks = [ network.getHostHints(), network.getWifiDevices() ];
++				const tasks = [
++					Promise.all([network.getHostHints(), stationHints.fetch()]),
++					network.getWifiDevices()
++				];
+ 
+ 				m?.children[0]?.cfgsections?.().forEach(s => {
+--- a/package/mtk/applications/luci-app-mtwifi-cfg/root/usr/share/luci-app-mtwifi-cfg/wireless-mtk.js
++++ b/package/mtk/applications/luci-app-mtwifi-cfg/root/usr/share/luci-app-mtwifi-cfg/wireless-mtk.js
+@@ -9,4 +9,5 @@
+ 'require form';
+ 'require network';
++'require tools.stationhints as stationHints';
+ 'require firewall';
+ 'require tools.widgets as widgets';
+@@ -14,10 +15,4 @@
+ 
+ var isReadonlyView = !L.hasViewPermission();
+-
+-var callWifiStationHints = rpc.declare({
+-	object: 'luci',
+-	method: 'getWifiStationHints',
+-	expect: { '': {} }
+-});
+ 
+ function count_changes(section_id) {
+@@ -1204,41 +1199,4 @@
+ }
+ 
+-function normalizeStationHint(value) {
+-	return (value == '?') ? null : value;
+-}
+-
+-function getStationHint(hosts, stationhints, mac) {
+-	var alias = stationhints[(mac || '').toUpperCase()] || stationhints[mac] || null,
+-	    source_mac = alias ? alias.source_mac : null,
+-	    name = normalizeStationHint(hosts.getHostnameByMACAddr(mac)),
+-	    ipv4 = normalizeStationHint(hosts.getIPAddrByMACAddr(mac)),
+-	    ipv6 = normalizeStationHint(hosts.getIP6AddrByMACAddr(mac));
+-
+-	if (!name && alias) {
+-		name = normalizeStationHint(alias.name);
+-		if (!name && source_mac)
+-			name = normalizeStationHint(hosts.getHostnameByMACAddr(source_mac));
+-	}
+-
+-	if (!ipv4 && alias) {
+-		ipv4 = normalizeStationHint(L.toArray(alias.ipaddrs || alias.ipv4)[0]);
+-		if (!ipv4 && source_mac)
+-			ipv4 = normalizeStationHint(hosts.getIPAddrByMACAddr(source_mac));
+-	}
+-
+-	if (!ipv6 && alias) {
+-		ipv6 = normalizeStationHint(L.toArray(alias.ip6addrs || alias.ipv6)[0]);
+-		if (!ipv6 && source_mac)
+-			ipv6 = normalizeStationHint(hosts.getIP6AddrByMACAddr(source_mac));
+-	}
+-
+-	return {
+-		name: name,
+-		ipv4: ipv4,
+-		ipv6: ipv6,
+-		source_mac: source_mac
+-	};
+-}
+-
+ function radio_restart(id, ev) {
+ 	var row = document.querySelector('.cbi-section-table-row[data-sid="%s"]'.format(id)),
+@@ -2070,25 +2028,8 @@
+ 
+ 		for (var i = 0; i < data[4].length; i++) {
+-			var bss = data[4][i],
+-			    host = getStationHint(hosts, stationhints, bss.mac),
+-			    name = host.name,
+-			    ipv4 = host.ipv4,
+-			    ipv6 = host.ipv6;
+-
+-			var hint = '-';
+-			if (bss.network.getMode() == 'ap')
+-			{
+-				/* For Wi-Fi 7 MLO stations the assoclist link MAC may differ
+-				 * from the MLD MAC used for DHCP.  The station hint RPC resolves
+-				 * that alias; retain the link MAC as the final fallback. */
+-				var station_mac = (bss.mac && bss.mac != '?') ? bss.mac : '-';
+-
+-				if (name && ipv4 && ipv6)
+-					hint = '%s <span class="hide-xs">(%s, %s)</span>'.format(name, ipv4, ipv6);
+-				else if (name && (ipv4 || ipv6))
+-					hint = '%s <span class="hide-xs">(%s)</span>'.format(name, ipv4 || ipv6);
+-				else
+-					hint = name || ipv4 || ipv6 || station_mac;
+-			}
++			var bss = data[4][i];
++			var hint = bss.network.getMode() == 'ap'
++				? stationHints.render(hosts, stationhints, bss.mac, bss.network)
++				: '-';
+ 
+ 			var timestr = '-';
+@@ -4111,5 +4052,5 @@
+ 				    tasks = [
+ 					network.getHostHints(),
+-					L.resolveDefault(callWifiStationHints(), {}),
++					stationHints.fetch(),
+ 					network.getWifiDevices()
+ 				    ];
+--- a/package/mtk/applications/luci-app-mtwifi-cfg/Makefile
++++ b/package/mtk/applications/luci-app-mtwifi-cfg/Makefile
+@@ -12,5 +12,5 @@
+ 
+ PKG_VERSION:=1
+-PKG_RELEASE:=11
++PKG_RELEASE:=12
+ 
+ # LuCI preserves checkout modes when copying these public resources.
+--- /dev/null
++++ b/feeds/luci/modules/luci-base/htdocs/luci-static/resources/tools/stationhints.js
+@@ -0,0 +1,34 @@
++'use strict';
++'require baseclass';
++'require rpc';
++
++const callHints = rpc.declare({
++	object: 'luci.unifi',
++	method: 'station_hints',
++	expect: { '': {} }
++});
++
++return baseclass.extend({
++	fetch() {
++		return L.resolveDefault(callHints(), {});
++	},
++
++	render(hosts, aliases, mac, net) {
++		const link = mac.toUpperCase();
++		const entry = aliases?.[link];
++		const hint = entry?.source_mac && entry.ifname === net.getIfname() &&
++			entry.ssid === net.getActiveSSID() ? entry : null;
++
++		// A temporary MLO link MAC may still have unrelated DHCP history.
++		const mlo = hint && (hint.mlo || hint.source_mac !== link);
++		let name = !mlo && hosts.getHostnameByMACAddr(link);
++		if (!name || name === '?' || name.toUpperCase() === link)
++			name = hint?.name || (mlo && hint.source_mac);
++
++		const ipv4 = hint?.ipaddrs?.[0] || (!mlo && hosts.getIPAddrByMACAddr(link)) || hint?.ip_hint;
++		const ipv6 = hint?.ip6addrs?.[0] || (!mlo && hosts.getIP6AddrByMACAddr(link));
++		const addresses = [ipv4, ipv6].filter(Boolean).join(', ');
++		const label = name && addresses ? `${name} (${addresses})` : name || addresses || '?';
++		return E('span', {}, document.createTextNode(label));
++	}
++});

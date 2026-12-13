@@ -17,7 +17,7 @@ fi
 # Check the resolved package selection for the private BE14 image.
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 make defconfig && bash "$script_dir/diy-mtk.sh" --verify-wext .config || exit 1
-station_patch="$script_dir/../patches/feeds/luci/1030-mtwifi-overview-station-host-24.10.patch"
-if ! git apply --reverse --check "$station_patch" 2>/dev/null; then
-  git apply "$station_patch" || exit 1
+station_patches=("$script_dir/../patches/feeds/luci/1030-mtwifi-overview-station-host-24.10.patch" "$script_dir/../patches/feeds/luci/1031-mtwifi-wireless-station-hints.patch")
+if ! git apply --reverse --check "${station_patches[@]}" 2>/dev/null; then
+  git apply "${station_patches[@]}" || exit 1
 fi

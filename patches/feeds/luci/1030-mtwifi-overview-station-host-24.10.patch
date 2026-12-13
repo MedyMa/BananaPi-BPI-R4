@@ -1,17 +1,20 @@
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
-@@ -26,8 +26,8 @@
+@@ -3,4 +3,5 @@
+ 'require dom';
+ 'require network';
++'require tools.stationhints as stationHints';
+ 'require uci';
+ 'require fs';
+@@ -26,13 +27,9 @@
  	}),
  
- 	callWifiStationHints: rpc.declare({
+-	callWifiStationHints: rpc.declare({
 -		object: 'luci',
 -		method: 'getWifiStationHints',
-+		object: 'luci.unifi',
-+		method: 'station_hints',
- 		expect: { '': {} }
- 	}),
- 
-@@ -34,4 +34,6 @@
+-		expect: { '': {} }
+-	}),
+-
  	wifirate: function(rt) {
 -		if (!rt || rt.rate == null || rt.rate <= 0)
 -			return '-';
@@ -20,10 +23,12 @@
 +			return issue === 'mu_no_ru' ? '— (MU · RU ?)' : issue === 'tb_no_ru' ? '— (TB · RU ?)' : '—';
 +		}
  
-@@ -73,30 +75,14 @@
- 		return s;
- 	},
+ 		var s = '%.1f\xa0%s'.format(rt.rate / 1000, _('Mbit/s')),
+@@ -72,31 +69,4 @@
  
+ 		return s;
+-	},
+-
 -	getStationHint: function(hosthints, stationhints, mac) {
 -		var alias = stationhints[(mac || '').toUpperCase()] || stationhints[mac] || null,
 -		    source_mac = alias ? alias.source_mac : null,
@@ -43,34 +48,41 @@
 -		if (name == '?')
 -			name = null;
 -
-+	getStationHint: function(hosts, aliases, mac, iface, ssid) {
-+		var hint = aliases[mac.toUpperCase()];
-+		if (hint?.source_mac && hint.ifname === iface && hint.ssid === ssid)
-+			return { name: hint.name || hint.source_mac, ipv4: hint.ipaddrs?.[0] || hint.ip_hint || null, ipv6: hint.ip6addrs?.[0] };
- 		return {
+-		return {
 -			name: name,
 -			ipv4: ipv4,
 -			ipv6: ipv6,
 -			source_mac: source_mac
-+			name: hosts.getHostnameByMACAddr(mac),
-+			ipv4: hosts.getIPAddrByMACAddr(mac),
-+			ipv6: hosts.getIP6AddrByMACAddr(mac)
- 		};
+-		};
  	},
  
-@@ -321,3 +307,3 @@
- 				var bss = networks[i].assoclist[k],
+@@ -245,5 +215,5 @@
+ 			network.getWifiNetworks(),
+ 			network.getHostHints(),
+-			L.resolveDefault(this.callWifiStationHints(), {}),
++			stationHints.fetch(),
+ 			this.callSessionAccess('access-group', 'luci-mod-status-index-wifi', 'read'),
+ 			this.callSessionAccess('access-group', 'luci-mod-status-index-wifi', 'write'),
+@@ -319,12 +289,10 @@
+ 
+ 			for (var k = 0; k < networks[i].assoclist.length; k++) {
+-				var bss = networks[i].assoclist[k],
 -				    host = this.getStationHint(hosthints, stationhints, bss.mac),
-+				    host = this.getStationHint(hosthints, stationhints, bss.mac, networks[i].getIfname(), networks[i].getActiveSSID()),
- 				    name = host.name,
-@@ -327,3 +313,4 @@
+-				    name = host.name,
+-				    ipv4 = host.ipv4,
+-				    ipv6 = host.ipv6;
++				var bss = networks[i].assoclist[k];
++				var hint = stationHints.render(hosthints, stationhints, bss.mac, networks[i]);
+ 
  				var icon;
 -				var q = Math.min((bss.signal + 110) / 70 * 100, 100);
 +				var hasSignal = Number.isFinite(bss.signal) && bss.signal < 0 && bss.signal > -127;
 +				const q = hasSignal ? Math.max(0, Math.min((bss.signal + 110) / 70 * 100, 100)) : 0;
  				if (q == 0)
-@@ -341,3 +328,7 @@
-
+ 					icon = L.resource('icons/signal-000-000.svg');
+@@ -340,5 +308,9 @@
+ 				var sig_title, sig_value;
+ 
 -				if (bss.noise) {
 +				if (!hasSignal) {
 +					sig_value = '—';
@@ -78,7 +90,21 @@
 +				}
 +				else if (Number.isFinite(bss.noise) && bss.noise >= -128 && bss.noise < bss.signal) {
  					sig_value = '%d/%d\xa0%s'.format(bss.signal, bss.noise, _('dBm'));
-diff --git a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
+ 					sig_title = '%s: %d %s / %s: %d %s / %s %d'.format(
+@@ -351,13 +323,4 @@
+ 					sig_title = '%s: %d %s'.format(_('Signal'), bss.signal, _('dBm'));
+ 				}
+-
+-				var hint;
+-
+-				if (name && ipv4 && ipv6)
+-					hint = '%h <span class="hide-xs">(%s, %s)</span>'.format(name, ipv4, ipv6);
+-				else if (name && (ipv4 || ipv6))
+-					hint = '%h <span class="hide-xs">(%s)</span>'.format(name, ipv4 || ipv6);
+-				else
+-					hint = name || ipv4 || ipv6 || '?';
+ 
+ 				var row = [
 --- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 @@ -44,125 +44,6 @@

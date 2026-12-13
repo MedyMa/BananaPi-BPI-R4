@@ -119,9 +119,9 @@ configure_luci() {
     if ! git apply --reverse --check "$overview" >/dev/null 2>&1; then
         git apply "$overview"
     fi
-    local station_patch="$patch_dir/1030-mtwifi-overview-station-host.patch"
-    if ! git apply --reverse --check "$station_patch" 2>/dev/null; then
-        git apply "$station_patch" || return 1
+    local station_patches=("$patch_dir/1030-mtwifi-overview-station-host.patch" "$patch_dir/1031-mtwifi-wireless-station-hints.patch")
+    if ! git apply --reverse --check "${station_patches[@]}" 2>/dev/null; then
+        git apply "${station_patches[@]}" || return 1
     fi
     grep -qx 'CONFIG_PACKAGE_mtwifi-scripts=y' .config || return 0
     [ "${#wireless[@]}" -eq 10 ] || {
