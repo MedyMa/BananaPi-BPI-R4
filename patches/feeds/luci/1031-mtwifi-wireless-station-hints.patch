@@ -150,7 +150,7 @@
  # LuCI preserves checkout modes when copying these public resources.
 --- /dev/null
 +++ b/feeds/luci/modules/luci-base/htdocs/luci-static/resources/tools/stationhints.js
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,43 @@
 +'use strict';
 +'require baseclass';
 +'require rpc';
@@ -179,9 +179,18 @@
 +			name = hint?.name || (mlo && hint.source_mac);
 +
 +		const ipv4 = hint?.ipaddrs?.[0] || (!mlo && hosts.getIPAddrByMACAddr(link)) || hint?.ip_hint;
-+		const ipv6 = hint?.ip6addrs?.[0] || (!mlo && hosts.getIP6AddrByMACAddr(link));
-+		const addresses = [ipv4, ipv6].filter(Boolean).join(', ');
-+		const label = name && addresses ? `${name} (${addresses})` : name || addresses || '?';
-+		return E('span', {}, document.createTextNode(label));
++		const ipv6 = hint?.ip6addrs?.length ? hint.ip6addrs : [!mlo && hosts.getIP6AddrByMACAddr(link)];
++		const addresses = [...new Set([ipv4, ...ipv6].filter(Boolean))];
++		const label = name ? (ipv4 ? `${name} (${ipv4})` : name) : ipv4;
++		if (!addresses.length)
++			return E('span', {}, document.createTextNode(name || '?'));
++		const lines = label ? [document.createTextNode(label)] : [];
++		for (const ip of addresses) {
++			if (ip === ipv4) continue;
++			if (lines.length) lines.push(E('br'));
++			lines.push(E('span', { dir: 'ltr', style: 'overflow-wrap:anywhere;white-space:normal' },
++				document.createTextNode(ip)));
++		}
++		return E('span', {}, lines);
 +	}
 +});
