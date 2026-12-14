@@ -217,6 +217,8 @@ CONFIG_PACKAGE_luci-app-nlbwmon=y
 CONFIG_PACKAGE_luci-app-samba4=y
 CONFIG_PACKAGE_luci-app-sqm=y
 CONFIG_PACKAGE_luci-app-traffic=y
+CONFIG_PACKAGE_luci-app-dpdk=y
+CONFIG_PACKAGE_r4-dpdk=y
 CONFIG_PACKAGE_rpcd-mod-router-status=y
 CONFIG_PACKAGE_luci-app-turboacc-mtk=y
 CONFIG_PACKAGE_luci-app-ttyd=y
@@ -514,6 +516,7 @@ CONFIG_PACKAGE_luci-app-mtk=y
 # CONFIG_PACKAGE_kmod-en_npu is not set
 CONFIG_PACKAGE_kmod-pce=y
 CONFIG_PACKAGE_kmod-npu=y
+CONFIG_PACKAGE_mtk-tops-accounting=y
 CONFIG_PACKAGE_kmod-npu-autoload=y
 CONFIG_PACKAGE_kmod-npu-nf_hnat=y
 CONFIG_PACKAGE_kmod-npu-nf_hnat-autoload=y

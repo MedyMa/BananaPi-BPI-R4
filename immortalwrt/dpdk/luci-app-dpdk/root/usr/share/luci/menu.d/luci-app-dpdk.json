@@ -1,0 +1,11 @@
+{
+  "admin/mtk": {
+    "title": "MTK", "order": 80,
+    "action": { "type": "firstchild", "recurse": true }
+  },
+  "admin/mtk/dpdk": {
+    "title": "DPDK", "order": 55,
+    "action": { "type": "view", "path": "mtk/dpdk" },
+    "depends": { "acl": ["luci-app-dpdk"] }
+  }
+}

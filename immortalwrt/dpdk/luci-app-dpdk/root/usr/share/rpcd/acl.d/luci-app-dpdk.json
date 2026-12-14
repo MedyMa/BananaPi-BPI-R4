@@ -1,0 +1,7 @@
+{
+  "luci-app-dpdk": {
+    "description": "MTK DPDK",
+    "read": { "ubus": { "router.status": ["getNpuUsage"], "luci.dpdk": ["status", "snapshot", "lookup"] } },
+    "write": { "ubus": { "luci.dpdk": ["monitor", "start", "stop", "add", "del"] } }
+  }
+}
