@@ -46,6 +46,40 @@ jobs:
         set -euo pipefail
 
         export DEBIAN_FRONTEND=noninteractive
+        sudo python3 - /etc/apt <<'PY'
+        from pathlib import Path
+        import re
+        import sys
+
+        root = Path(sys.argv[1])
+        bad = "https://packages.microsoft.com/ubuntu/26.04/prod"
+        paths = [root / "sources.list", *sorted((root / "sources.list.d").glob("*.list")),
+                 *sorted((root / "sources.list.d").glob("*.sources"))]
+
+        def deb822(block):
+            match = re.search(r"(?im)^URIs:[ \t]*([^\n]*(?:\n[ \t]+[^\n]*)*)", block)
+            if not match:
+                return block
+            uris = match[1].split()
+            keep = [uri for uri in uris if uri.rstrip("/") != bad]
+            if len(keep) == len(uris):
+                return block
+            return block[:match.start()] + "URIs: " + " ".join(keep) + block[match.end():] if keep else ""
+
+        for path in paths:
+            if not path.is_file():
+                continue
+            original = path.read_text()
+            if path.suffix == ".sources":
+                updated = "".join(part if i % 2 else deb822(part)
+                                  for i, part in enumerate(re.split(r"(\n(?:[ \t]*\n)+)", original)))
+            else:
+                updated = re.sub(r"(?m)^[ \t]*deb(?:-src)?[ \t]+(?:\[[^\n\]]*\][ \t]+)?" +
+                                 re.escape(bad) + r"/?(?=[ \t])[^\n]*(?:\n|$)", "", original)
+            if updated != original:
+                path.write_text(updated)
+                print(f"Removed unavailable Microsoft APT source from {path}")
+        PY
         sudo -E apt-get -qq update
         sudo -E apt-get -y -qq install --no-install-recommends \
             build-essential clang bison flex gawk gcc-multilib gettext git \
