@@ -81,10 +81,6 @@ if [ ! -f package/openwrt-packages/rpcd-mod-router-status/Makefile ] || \
 fi
 popd
 
-# Keep the default data path in Linux. UIO is optional and never autoloaded.
-mkdir -p package/openwrt-packages || exit 1
-cp -R "$GITHUB_WORKSPACE/immortalwrt/dpdk/." package/openwrt-packages/ || exit 1
-
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-gn.sh" || exit 1
