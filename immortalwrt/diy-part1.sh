@@ -30,6 +30,15 @@ patch_makefile_dep() {
     }
 }
 
+_mosq_recipe=feeds/packages/net/mosquitto/Makefile
+if [ -f "$_mosq_recipe" ] &&
+    grep -qxF 'PKG_VERSION:=2.0.23' "$_mosq_recipe" &&
+    grep -qxF 'PKG_HASH:=47d66fc98d9f8714bdc700dfe690dbe80c9fbe93c00a21b04dc61d00e1667b34' "$_mosq_recipe"; then
+    sed -i \
+        -e 's/^PKG_HASH:=47d66fc98d9f8714bdc700dfe690dbe80c9fbe93c00a21b04dc61d00e1667b34$/PKG_HASH:=dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660/' \
+        -e 's/^PKG_RELEASE:=1$/PKG_RELEASE:=2/' "$_mosq_recipe" || exit 1
+fi
+
 rm -rf feeds/luci/themes/luci-theme-argon
 rm -rf feeds/luci/applications/luci-app-argon-config
 rm -rf feeds/luci/applications/luci-app-passwall
