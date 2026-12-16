@@ -173,3 +173,4 @@ sed -i 's/ERROR_MESSAGE,WARNING: Applying padding in/MESSAGE,WARNING: Applying p
     exit 1
 }
 bash scripts/mt7988-apply-feed-patches.sh || exit $?
+sh scripts/mt7988-backup/install.sh || exit 1

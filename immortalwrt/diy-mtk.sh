@@ -346,6 +346,7 @@ fi
 sh "$GITHUB_WORKSPACE/scripts/fix-mosquitto-source.sh" || exit 1
 ./scripts/feeds install -a
 ./scripts/feeds install c-ares udns
+sh scripts/mt7988-backup/install.sh || exit 1
 for package in "${mtk_luci_packages[@]}"; do
     rm -rf -- "feeds/luci/applications/$package" "package/feeds/luci/$package"
 done
