@@ -72,11 +72,6 @@ fi
 merge_package https://github.com/kenzok8/jell jell/wrtbwmon
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/ddnsto
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/luci-app-ddnsto
-_ddnsto_recipe=package/openwrt-packages/ddnsto/Makefile
-if grep -qxF 'PKG_SOURCE_DATE:=4.2.9' "$_ddnsto_recipe" &&
-   grep -qF 'PKG_HASH:=fccde60849f3eb78d51dce2716ae3d886088a057bee5abef9176fd59fc159a95' "$_ddnsto_recipe"; then
-    sed -i '/^else$/,/^endif$/s|^\([[:space:]]*PKG_SOURCE_URL:=\)https://fw0\.koolcenter\.com/binary/ddnsto/linux-binary/$|\1https://fw.koolcenter.com/binary/ddnsto/linux-binary/ https://fw0.koolcenter.com/binary/ddnsto/linux-binary/|' "$_ddnsto_recipe" || exit 1
-fi
 popd
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
