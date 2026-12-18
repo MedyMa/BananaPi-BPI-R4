@@ -323,7 +323,8 @@ fi
 for recipe in package/mtk/drivers/mt_wifi7/Makefile package/mtk/drivers/mt_hwifi/Makefile; do
     [ -f "$recipe" ] || { echo "Required source recipe missing: $recipe" >&2; exit 1; }
 done
-./scripts/feeds update -a
+# The workflow already fetched all feeds. Keep the local changes and only rebuild indexes.
+./scripts/feeds update -i -a
 for _luci_feed_patch in \
     "$GITHUB_WORKSPACE/patches/filogic/25.12/1004-luci-package-manager-apk-upload-untrusted-master.patch" \
     "$GITHUB_WORKSPACE/patches/filogic/25.12/1005-luci-dockerman-docker-menu.patch" \
