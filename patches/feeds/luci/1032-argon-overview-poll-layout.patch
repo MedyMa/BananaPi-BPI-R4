@@ -1,0 +1,35 @@
+Subject: [PATCH] argon: format overview port counters before the next layout
+
+Keep the original grid, tooltip and TX/RX values. Avoid a second layout
+above Wireless and Associated Stations on each LuCI status refresh.
+
+diff --git a/package/community/luci-theme-argon/htdocs/luci-static/resources/argon-overview.js b/package/community/luci-theme-argon/htdocs/luci-static/resources/argon-overview.js
+--- a/package/community/luci-theme-argon/htdocs/luci-static/resources/argon-overview.js
++++ b/package/community/luci-theme-argon/htdocs/luci-static/resources/argon-overview.js
+@@ -9,7 +9,5 @@ return baseclass.extend({
+ 			return;
+ 
+-		var frame = null;
+ 		var update = function() {
+-			frame = null;
+ 			view.querySelectorAll('.ifacebox > .ifacebox-body > img[src*="/icons/port_"]').forEach(function(icon) {
+ 				var box = icon.parentNode.parentNode;
+@@ -56,10 +54,12 @@ return baseclass.extend({
+ 			});
+ 		};
+-		var schedule = function() {
+-			if (frame === null)
+-				frame = requestAnimationFrame(update);
+-		};
+-		new MutationObserver(schedule).observe(view, { childList: true, subtree: true, characterData: true });
+-		schedule();
++		// Format port counters in the same mutation batch as the LuCI poll.
++		// A later animation frame lets the shorter, native grid move Wi-Fi.
++		update();
++		var observer = new MutationObserver(function() {
++			update();
++			observer.takeRecords(); // Ignore the markup we just inserted.
++		});
++		observer.observe(view, { childList: true, subtree: true, characterData: true });
+ 	}
+ });

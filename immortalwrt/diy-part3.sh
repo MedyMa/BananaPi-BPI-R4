@@ -81,6 +81,13 @@ if [ ! -f package/openwrt-packages/rpcd-mod-router-status/Makefile ] || \
 fi
 popd
 
+overview_patch="$GITHUB_WORKSPACE/patches/feeds/luci/1032-argon-overview-poll-layout.patch"
+if ! git apply --reverse --check "$overview_patch" >/dev/null 2>&1; then
+    git apply "$overview_patch" || exit 1
+fi
+# Refresh Argon's module cache key after patching its overview script.
+sh "$GITHUB_WORKSPACE/scripts/build-argon-styles.sh" package/community/luci-theme-argon || exit 1
+
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-gn.sh" || exit 1
