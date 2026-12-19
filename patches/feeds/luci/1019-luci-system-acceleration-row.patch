@@ -1,53 +1,153 @@
 Subject: [PATCH] luci: show cached PPE counts in the system overview
 
-Keep the original CPU, active frequency, temperature and all other overview
-fields. Display only the requested IPv4 and IPv6 PPE binding counts.
+Use the cache RPC's own freshness check. Retry a cold read once after
+the worker's idle interval and expire old data even if polling stalls.
+Keep the existing system fields and the one-row layout.
 
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -45,6 +45,25 @@
+@@ -45,6 +45,124 @@
  	method: 'getTempInfo'
  });
  
 +var callAccelerationStatus = rpc.declare({
 +	object: 'router.status',
-+	method: 'getAccelerationStatus'
++	method: 'getAccelerationStatus',
++	nobatch: true
 +});
 +
-+function formatAcceleration(status, uptime) {
-+	if (status.schema !== 1 || status.available !== true ||
-+		!Number.isInteger(status.sampled_uptime) || !Number.isFinite(uptime) ||
-+		status.sampled_uptime > uptime || uptime - status.sampled_uptime > 20)
-+		return 'PPE: ' + _('No recent sample');
-+	var ppe = status.ppe || {};
-+	var counts = [ppe.ipv4, ppe.ipv6, ppe.other, ppe.bound, ppe.capacity];
-+	if (ppe.available === true && ppe.unit === 'bound_table_entries' &&
-+		counts.every(function(n) { return Number.isInteger(n) && n >= 0; }) &&
-+		ppe.ipv4 + ppe.ipv6 + ppe.other === ppe.bound && ppe.bound <= ppe.capacity)
-+		return 'PPE IPv4: %d · IPv6: %d'.format(ppe.ipv4, ppe.ipv6);
-+	return 'PPE: ' + _('Unavailable');
++// Bound the wait for this optional field independently of the rest of System.
++function readAcceleration() {
++	var timer;
++	return Promise.race([
++		L.resolveDefault(callAccelerationStatus(), null).then(function(status) {
++			return { status: status, received: performance.now() };
++		}),
++		new Promise(function(resolve) { timer = setTimeout(resolve, 1500, null); })
++	]).finally(function() { clearTimeout(timer); });
++}
++
++var lastPPE, checkedPPE, expiredPPE, ppeTimer;
++var ppeGeneration = 0, retriedPPE = false;
++
++function renderAcceleration(result) {
++	var node = E('span', { style: 'display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis' });
++	var generation = ++ppeGeneration;
++	clearTimeout(ppeTimer);
++
++	function display(text, title) {
++		node.textContent = text;
++		node.title = title || text;
++	}
++
++	function expired() {
++		if (generation !== ppeGeneration)
++			return;
++		var time = lastPPE && lastPPE.time;
++		lastPPE = null;
++		expiredPPE = 'PPE: ' + _('Sample expired') + (time ? ' · ' + time : '');
++		display(expiredPPE);
++	}
++
++	function update(reply) {
++		if (generation !== ppeGeneration)
++			return;
++
++		var s = reply && reply.status || {};
++		var now = performance.now();
++		var checked = s.checked_uptime;
++		var validClock = Number.isSafeInteger(checked) && checked >= 0;
++		var reset = validClock && checked < checkedPPE;
++		if (reset)
++			retriedPPE = false;
++		if (reset || s.coverage === 'clock_reset')
++			lastPPE = expiredPPE = null;
++		if (validClock)
++			checkedPPE = checked;
++
++		// The RPC validates the snapshot after reading it. Legacy backends
++		// also enforce the TTL, but do not report the validation time.
++		var sampled = s.sampled_uptime;
++		var age = validClock ? checked - sampled : 0;
++		var p = s.ppe || {};
++		var valid = s.schema === 1 && s.available === true &&
++			Number.isSafeInteger(sampled) && sampled >= 0 &&
++			(checked === undefined || validClock) && age >= 0 && age <= 20 &&
++			p.available === true && p.unit === 'bound_table_entries' &&
++			[p.ipv4, p.ipv6, p.other, p.bound, p.capacity].every(function(n) {
++				return Number.isSafeInteger(n) && n >= 0;
++			}) && p.capacity > 0 && p.capacity <= 196608 &&
++			p.ipv4 + p.ipv6 + p.other === p.bound && p.bound <= p.capacity;
++
++		if (valid) {
++			// Other overview modules may delay rendering after this reply.
++			expiredPPE = null;
++			var deadline = reply.received + (21 - age) * 1000;
++			if (lastPPE && lastPPE.sampled === sampled)
++				deadline = Math.min(deadline, lastPPE.deadline);
++			var wall = Number(s.sampled_at);
++			var stamp = Number.isSafeInteger(wall) && wall > 0 && wall < 8640000000000
++				? new Date(wall * 1000).toTimeString().slice(0, 8) : '';
++			lastPPE = { sampled: sampled, deadline: deadline, time: stamp,
++				text: 'PPE IPv4: %d · IPv6: %d'.format(p.ipv4, p.ipv6) };
++		}
++
++		if (lastPPE) {
++			if (lastPPE.deadline <= now || s.coverage === 'stale' ||
++			    (validClock && checked - lastPPE.sampled > 20)) {
++				expired();
++				return;
++			}
++			if (valid) {
++				retriedPPE = false;
++				display(lastPPE.text);
++			}
++			else {
++				var label = _('Last sample') + (lastPPE.time ? ' ' + lastPPE.time : '');
++				display(label, label + ' · ' + lastPPE.text);
++			}
++			ppeTimer = setTimeout(expired, lastPPE.deadline - now);
++			return;
++		}
++
++		var cold = s.coverage === 'no_sample' || s.coverage === 'stale' || s.coverage === 'clock_reset';
++		display(expiredPPE || ('PPE: ' + (cold ? _('Sampling…') : _('Unavailable'))));
++		// One cache-only retry covers the worker's two-second idle sleep.
++		// Subsequent recovery uses the normal overview poll.
++		if (cold && !retriedPPE) {
++			ppeTimer = setTimeout(function() {
++				if (generation !== ppeGeneration || !node.isConnected || document.hidden)
++					return;
++				retriedPPE = true;
++				readAcceleration().then(update);
++			}, Math.max(0, reply.received + 2200 - now));
++		}
++	}
++
++	update(result);
++	return node;
 +}
 +
  return baseclass.extend({
  	title: _('System'),
  
-@@ -58,7 +77,8 @@
+@@ -58,7 +176,8 @@
  			L.resolveDefault(callTempInfo(), {}),
  			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
  			L.resolveDefault(callGetUnixtime(), 0),
 -			uci.load('system')
 +			uci.load('system'),
-+			L.resolveDefault(callAccelerationStatus(), {})
++			readAcceleration()
  		]);
  	},
  
-@@ -104,7 +124,8 @@
+@@ -104,7 +223,8 @@
  				systeminfo.load[1] / 65535.0,
  				systeminfo.load[2] / 65535.0
  			) : null,
 -			_('CPU usage (%)'),    cpuusage.cpuusage
 +			_('CPU usage (%)'),    cpuusage.cpuusage,
-+			_('Hardware acceleration engines'), formatAcceleration(data[9], systeminfo.uptime)
++			_('Hardware acceleration engines'), renderAcceleration(data[9])
  		];
  
  		if (tempinfo.tempinfo) {
@@ -65,7 +165,7 @@ fields. Display only the requested IPv4 and IPv6 PPE binding counts.
  		"write": {
 --- a/feeds/luci/modules/luci-base/po/zh_Hans/base.po
 +++ b/feeds/luci/modules/luci-base/po/zh_Hans/base.po
-@@ -14840,3 +14840,12 @@
+@@ -14937,3 +14937,18 @@
  
  msgid "Temperature"
  msgstr "温度"
@@ -73,8 +173,14 @@ fields. Display only the requested IPv4 and IPv6 PPE binding counts.
 +msgid "Hardware acceleration engines"
 +msgstr "硬件加速引擎"
 +
-+msgid "No recent sample"
-+msgstr "暂无有效采样"
++msgid "Sampling…"
++msgstr "正在采样…"
++
++msgid "Last sample"
++msgstr "上次采样"
++
++msgid "Sample expired"
++msgstr "采样过期"
 +
 +msgid "Unavailable"
 +msgstr "不可用"
