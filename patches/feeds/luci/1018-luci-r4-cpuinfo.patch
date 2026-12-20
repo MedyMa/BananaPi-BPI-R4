@@ -1,0 +1,93 @@
+Subject: [PATCH] status: use the R4 CPU properties without a benchmark subprocess
+
+--- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -643,20 +643,43 @@ const methods = {
+ 
+ 	getCPUInfo: {
+ 		call: function() {
++			// R4: do not block rpcd in popen()/fread() while a synthetic
++			// clock benchmark runs. SIGCHLD can interrupt an empty pipe.
++			if (match(trim(readfile('/tmp/sysinfo/board_name') || ''), /^bananapi,bpi-r4($|-)/)) {
++				let model, cores = 0;
++				for (let line in split(readfile('/proc/cpuinfo') || '', '\n')) {
++					let fields = split(line, ':', 2);
++					if (length(fields) != 2)
++						continue;
++					let key = trim(fields[0]);
++					if (key == 'processor')
++						cores++;
++					else if (key == 'model name' && !model)
++						model = trim(fields[1]);
++				}
++				if (!model || model == '?')
++					model = (uname() || {}).machine;
++				if (!model)
++					return {};
++
++				let cpu = model + (cores ? ' x ' + cores : '');
++				// scaling_cur_freq may only be the requested P-state.
++				let khz = trim(readfile('/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq') || '');
++				if (match(khz, /^[0-9]+$/) && +khz >= 1000 && +khz <= 10000000)
++					cpu += sprintf(' (%.0fMHz)', +khz / 1000);
++				return { cpuinfo: cpu };
++			}
++
+ 			if (!access('/sbin/cpuinfo'))
+ 				return {};
+ 
+ 			const fd = popen('/sbin/cpuinfo');
+-			if (fd) {
+-				let cpuinfo = fd.read('all');
+-				if (!cpuinfo)
+-					cpuinfo = '?';
+-				fd.close();
+-
+-				return { cpuinfo: cpuinfo };
+-			} else {
+-				return { cpuinfo: error() };
+-			}
++			if (!fd)
++				return {};
++			let cpuinfo = trim(fd.read('all') || '');
++			if (fd.close() != 0 || !cpuinfo || cpuinfo == '?')
++				return {};
++			return { cpuinfo };
+ 		}
+ 	},
+ 
+--- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
++++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
+@@ -23,6 +23,23 @@ var callCPUBench = rpc.declare({
+ 	method: 'getCPUBench'
+ });
+ 
++// Old RPC versions put arbitrary popen errors in cpuinfo. Accept the
++// R4 helper's complete record or the kernel architecture. Keep other
++// boards' own CPU formats and the existing status layout.
++function cpuDescription(info, board) {
++	var cpu = typeof (info && info.cpuinfo) == 'string' ? info.cpuinfo.trim() : '';
++	var system = typeof (board && board.system) == 'string' ? board.system.trim() : '';
++	var r4 = /^bananapi,bpi-r4(?:$|-)/.test(board && board.board_name) ||
++		/^Banana Pi BPI-R4\b/i.test(board && board.model) ||
++		/^ARMv8 Processor rev \d+/.test(system);
++	var record = /^[^?\r\n]+ x [1-9]\d*(?:C [1-9]\d*T)?(?: \([^()\r\n]*\))?$/;
++	var arm = /^(?:ARMv8 Processor rev \d+(?: \(v8l\))?|aarch64|arm64)(?: x [1-9]\d*)?(?: \([1-9]\d*MHz\))?$/i;
++
++	if (r4 ? arm.test(cpu) : record.test(cpu) || arm.test(cpu))
++		return cpu;
++	return system && !/^\?/.test(system) ? system : '';
++}
++
+ var callCPUInfo = rpc.declare({
+ 	object: 'luci',
+ 	method: 'getCPUInfo'
+@@ -82,7 +99,7 @@ return baseclass.extend({
+ 		var fields = [
+ 			_('Hostname'),         boardinfo.hostname,
+ 			_('Model'),            boardinfo.model + cpubench.cpubench,
+-			_('Architecture'),     cpuinfo.cpuinfo || boardinfo.system,
++			_('Architecture'),     cpuDescription(cpuinfo, boardinfo),
+ 			_('Target Platform'),  (L.isObject(boardinfo.release) ? boardinfo.release.target : ''),
+ 			_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || ''),
+ 			_('Kernel Version'),   boardinfo.kernel,

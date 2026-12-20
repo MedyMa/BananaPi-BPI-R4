@@ -157,15 +157,10 @@ for recipe in package/{utils/busybox,network/services/dropbear,libs/libpcap,netw
     patch_makefile_dep "$recipe" '+USE_GLIBC:libcrypt-compat' '' || exit 1
 done
 
-patch_makefile_dep \
-    package/emortal/autocore/Makefile \
-    '+(TARGET_mediatek||TARGET_mvebu):mhz' \
-    '+(TARGET_mediatek||TARGET_mvebu):mhz \
-    +TARGET_mediatek:wireless-tools \
-    +TARGET_mediatek:coreutils-timeout'
-
-[ -f "$GITHUB_WORKSPACE/scripts/cpuinfo" ] && \
-	install -m 0755 "$GITHUB_WORKSPACE/scripts/cpuinfo" package/emortal/autocore/files/generic/cpuinfo
+# Use the R4 package's own helper and dependencies. An overlay would
+# silently discard subsequent CPU reporting fixes in the firmware tree.
+grep -qF 'policy0/cpuinfo_cur_freq' package/emortal/autocore/files/generic/cpuinfo &&
+grep -qF '+TARGET_mediatek:coreutils-timeout' package/emortal/autocore/Makefile || exit 1
 
 [ -f "$GITHUB_WORKSPACE/scripts/tempinfo" ] && \
 	install -m 0755 "$GITHUB_WORKSPACE/scripts/tempinfo" package/emortal/autocore/files/arm/tempinfo

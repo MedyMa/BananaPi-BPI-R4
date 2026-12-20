@@ -115,6 +115,10 @@ configure_luci() {
     local LC_ALL=C
     local build_root="${GITHUB_WORKSPACE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
     local patch_dir="$build_root/patches/feeds/luci"
+    local cpu="$patch_dir/1018-luci-r4-cpuinfo.patch"
+    if ! git apply --reverse --check "$cpu" >/dev/null 2>&1; then
+        git apply "$cpu" || exit 1
+    fi
     local overview="$patch_dir/1019-luci-system-acceleration-row.patch"
     local index
     local -a wireless=("$patch_dir"/102[0-9]-luci-mtwifi-*.patch)
