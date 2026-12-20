@@ -72,7 +72,7 @@ Subject: [PATCH] status: use the R4 CPU properties without a benchmark subproces
 +		/^Banana Pi BPI-R4\b/i.test(board && board.model) ||
 +		/^ARMv8 Processor rev \d+/.test(system);
 +	var record = /^[^?\r\n]+ x [1-9]\d*(?:C [1-9]\d*T)?(?: \([^()\r\n]*\))?$/;
-+	var arm = /^(?:ARMv8 Processor rev \d+(?: \(v8l\))?|aarch64|arm64)(?: x [1-9]\d*)?(?: \([1-9]\d*MHz\))?$/i;
++	var arm = /^(?:ARMv8 Processor rev \d+(?: \(v8l\))?|(?:ARM )?Cortex-A[1-9]\d{0,2}|aarch64|arm64)(?: x [1-9]\d*)?(?: \([1-9]\d*MHz\))?$/i;
 +
 +	if (r4 ? arm.test(cpu) : record.test(cpu) || arm.test(cpu))
 +		return cpu;
