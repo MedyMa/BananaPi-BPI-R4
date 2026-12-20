@@ -1,12 +1,31 @@
-Subject: [PATCH] luci: show cached PPE counts in the system overview
+Subject: [PATCH] luci: keep CPU and PPE status available during overview polls
 
 Use the cache RPC's own freshness check. Retry a cold read once after
 the worker's idle interval and expire old data even if polling stalls.
 Keep the existing system fields and the one-row layout.
+Read R4 CPU details from procfs and cpufreq without spawning a benchmark.
+Ignore legacy placeholders and fall back to the board description.
 
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -45,6 +45,124 @@
+@@ -30,6 +30,16 @@ var callCPUBench = rpc.declare({
+ 	method: 'getCPUBench'
+ });
+ 
++// Older RPC backends can return a literal '?' on a short pipe read.
++// Resolve each response independently, without reusing a stale clock.
++function cpuDescription(info, board) {
++	for (var value of [ info && info.cpuinfo, board && board.system ]) {
++		if (typeof value == 'string' && value.trim() && !/^\s*\?(?:\s|$)/.test(value))
++			return value.trim();
++	}
++	return _('Unavailable');
++}
++
+ var callCPUInfo = rpc.declare({
+ 	object: 'luci',
+ 	method: 'getCPUInfo'
+@@ -45,6 +55,124 @@ var callTempInfo = rpc.declare({
  	method: 'getTempInfo'
  });
  
@@ -131,7 +150,7 @@ Keep the existing system fields and the one-row layout.
  return baseclass.extend({
  	title: _('System'),
  
-@@ -58,7 +176,8 @@
+@@ -58,7 +186,8 @@ return baseclass.extend({
  			L.resolveDefault(callTempInfo(), {}),
  			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
  			L.resolveDefault(callGetUnixtime(), 0),
@@ -141,7 +160,16 @@ Keep the existing system fields and the one-row layout.
  		]);
  	},
  
-@@ -104,7 +223,8 @@
+@@ -93,7 +222,7 @@ return baseclass.extend({
+ 		var fields = [
+ 			_('Hostname'),         boardinfo.hostname,
+ 			_('Model'),            boardinfo.model + cpubench.cpubench,
+-			_('Architecture'),     cpuinfo.cpuinfo || boardinfo.system,
++			_('Architecture'),     cpuDescription(cpuinfo, boardinfo),
+ 			_('Target Platform'),  (L.isObject(boardinfo.release) ? boardinfo.release.target : ''),
+ 			_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || ''),
+ 			_('Kernel Version'),   boardinfo.kernel,
+@@ -104,7 +233,8 @@ return baseclass.extend({
  				systeminfo.load[1] / 65535.0,
  				systeminfo.load[2] / 65535.0
  			) : null,
@@ -165,7 +193,7 @@ Keep the existing system fields and the one-row layout.
  		"write": {
 --- a/feeds/luci/modules/luci-base/po/zh_Hans/base.po
 +++ b/feeds/luci/modules/luci-base/po/zh_Hans/base.po
-@@ -14937,3 +14937,18 @@
+@@ -14937,3 +14937,18 @@ msgstr "移远蜂窝网络"
  
  msgid "Temperature"
  msgstr "温度"
@@ -184,3 +212,60 @@ Keep the existing system fields and the one-row layout.
 +
 +msgid "Unavailable"
 +msgstr "不可用"
+--- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -690,20 +690,44 @@ const methods = {
+ 
+ 	getCPUInfo: {
+ 		call: function() {
++			// R4: do not block rpcd in popen()/fread() while a synthetic
++			// clock benchmark runs. SIGCHLD can interrupt an empty pipe.
++			if (match(trim(readfile('/tmp/sysinfo/board_name') || ''), /^bananapi,bpi-r4($|-)/)) {
++				let model, cores = 0;
++				for (let line in split(readfile('/proc/cpuinfo') || '', '\n')) {
++					let fields = split(line, ':', 2);
++					if (length(fields) != 2)
++						continue;
++					let key = trim(fields[0]);
++					if (key == 'processor')
++						cores++;
++					else if (key == 'model name' && !model)
++						model = trim(fields[1]);
++				}
++				if (!model || model == '?')
++					return {};
++
++				let cpu = model + (cores ? ' x ' + cores : '');
++				for (let attr in [ 'cpuinfo_cur_freq', 'scaling_cur_freq' ]) {
++					let value = trim(readfile('/sys/devices/system/cpu/cpufreq/policy0/' + attr) || '');
++					if (match(value, /^[0-9]+$/) && +value > 0) {
++						cpu += sprintf(' (%.0fMHz)', +value / 1000);
++						break;
++					}
++				}
++				return { cpuinfo: cpu };
++			}
++
+ 			if (!access('/sbin/cpuinfo'))
+ 				return {};
+ 
+ 			const fd = popen('/sbin/cpuinfo');
+-			if (fd) {
+-				let cpuinfo = fd.read('all');
+-				if (!cpuinfo)
+-					cpuinfo = '?';
+-				fd.close();
+-
+-				return { cpuinfo: cpuinfo };
+-			} else {
+-				return { cpuinfo: error() };
+-			}
++			if (!fd)
++				return {};
++			let cpuinfo = trim(fd.read('all') || '');
++			if (fd.close() != 0 || !cpuinfo || cpuinfo == '?')
++				return {};
++			return { cpuinfo };
+ 		}
+ 	},
+ 
