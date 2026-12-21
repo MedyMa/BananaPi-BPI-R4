@@ -1,15 +1,154 @@
-Subject: [PATCH] luci: show cached PPE counts in the system overview
+Subject: [PATCH] luci: stabilize R4 temperatures and show a dash for expired PPE
 
-Use the cache RPC's own freshness check. Retry a cold read once after
-the worker's idle interval and expire old data even if polling stalls.
-Keep the existing system fields and the one-row layout.
+Keep the system table layout and the original CPU and WiFi labels.
+Read the CPU zone by type, defer the radio helper and expire each
+sensor independently. Keep the existing PPE sampling and retry policy.
 
+--- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -113,6 +113,57 @@
+ 	return version;
+ }
+ 
++// Reading the Wi-Fi driver synchronously here blocks every rpcd caller.
++// Keep the original display format and run only the fixed, read-only helper.
++let tempBus, tempPending, tempStarted, tempWifi;
++function r4Temperature(req) {
++	let ts = clock(true);
++	let now = ts[0] * 1000 + int(ts[1] / 1000000);
++	let cpu = '';
++	for (let zone in glob('/sys/class/thermal/thermal_zone*')) {
++		if (!match(trim(readfile(zone + '/type') || ''), /^cpu[-_]thermal$/))
++			continue;
++		let v = trim(readfile(zone + '/temp') || '');
++		if (match(v, /^-?[0-9]{1,6}$/) && +v >= -50000 && +v <= 150000)
++			cpu = sprintf('CPU: %.1f°C', +v / 1000.0);
++		break;
++	}
++
++	function result(wifi) {
++		return { tempinfo: cpu + (wifi ? (cpu ? ', ' : '') + wifi : '') };
++	}
++
++	// Coalesce simultaneous page loads. Never extend the age of an old
++	// radio sample by returning it as a new measurement.
++	if (tempStarted != null && now >= tempStarted && now - tempStarted < 2000)
++		return { ...result(tempWifi), age_ms: now - tempStarted };
++	if (tempPending && now >= tempStarted && now - tempStarted < 6000)
++		return result(null);
++	if (!access('/sbin/tempinfo'))
++		return result(null);
++	tempBus = tempBus || connect();
++	if (!tempBus)
++		return result(null);
++	tempStarted = now;
++	tempWifi = null;
++	let task = tempBus.defer('file', 'exec', { command: '/sbin/tempinfo' }, function(rc, reply) {
++		let text = (!rc && reply?.code == 0) ? trim(reply.stdout || '') : '';
++		let m = match(text, /(^|, )(WiFi: [^\r\n]{1,192})$/);
++		let wifi = m ? m[2] : null;
++		if (tempStarted == now) {
++			tempPending = null;
++			tempWifi = wifi;
++		}
++		req.reply(result(wifi));
++	});
++	if (!task) {
++		tempBus = tempPending = tempStarted = null;
++		return result(null);
++	}
++	tempPending = task;
++	return task;
++}
++
+ const methods = {
+ 	getVersion: {
+ 		call: function(request) {
+@@ -802,7 +853,10 @@
+ 	},
+ 
+ 	getTempInfo: {
+-		call: function() {
++		call: function(req) {
++			if (trim(readfile('/tmp/sysinfo/board_name') || '') == 'bananapi,bpi-r4')
++				return r4Temperature(req);
++
+ 			if (!access('/sbin/tempinfo'))
+ 				return {};
+ 
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -45,6 +45,124 @@
- 	method: 'getTempInfo'
+@@ -115,13 +115,194 @@
+ 
+ var callTempInfo = rpc.declare({
+ 	object: 'luci',
+-	method: 'getTempInfo'
++	method: 'getTempInfo',
++	reject: true,
++	nobatch: true
  });
  
++// Keep the existing single temperature row. A reading on one band must
++// never extend another sensor's lifetime. Do not retain it across boots.
++var temperatures = new Map(), tempTimer, tempUptime, tempGeneration = 0;
++function renderTemperature(reply, uptime, started) {
++	var node = E('span', {}, [ '-' ]);
++	var generation = ++tempGeneration;
++	if (Number.isSafeInteger(uptime) && uptime >= 0) {
++		if (uptime < tempUptime)
++			temperatures.clear();
++		tempUptime = uptime;
++	}
++
++	var age = reply?.age_ms ?? 0;
++	var text = typeof reply?.tempinfo === 'string' ? reply.tempinfo.trim() : '';
++	if (text.length <= 256 && Number.isSafeInteger(age) && age >= 0 && age < 15000) {
++		var at = started - age;
++		function save(key, value, order) {
++			if (!/^-?\d{1,3}(?:\.\d{1,2})?°C$/.test(value) ||
++			    parseFloat(value) < -50 || parseFloat(value) > 150) return;
++			if (!temperatures.has(key) || at >= temperatures.get(key).at)
++				temperatures.set(key, { value: value, at: at, order: order });
++		}
++
++		var parts = text.split(/,\s*/);
++		if (parts[0].startsWith('CPU: '))
++			save('CPU', parts.shift().slice(5).trim(), 0);
++		if (parts[0]?.startsWith('WiFi: '))
++			parts[0].slice(6).trim().split(/\s+/).forEach(function(word, i) {
++				var pair = /^((?:2\.4G|5G|6G|[a-zA-Z][\w.-]{0,14}):)?(.+)$/.exec(word);
++				if (pair) save(pair[1] || '#' + i, pair[2], parseFloat(pair[1]) || (10 + i));
++			});
++	}
++
++	function paint() {
++		if (generation !== tempGeneration) return;
++		clearTimeout(tempTimer);
++		var now = performance.now(), next = Infinity, stale = false;
++		var cpu = '', wifi = [];
++		temperatures.forEach(function(entry, key) {
++			var until = entry.at + 15000;
++			if (until <= now) {
++				temperatures.delete(key);
++				return;
++			}
++			next = Math.min(next, until);
++			if (entry.at < started) stale = true;
++			if (key === 'CPU') cpu = 'CPU: ' + entry.value;
++			else wifi.push({ order: entry.order, text: (key[0] === '#' ? '' : key) + entry.value });
++		});
++		wifi.sort(function(a, b) { return a.order - b.order; });
++		var radios = wifi.map(function(w) { return w.text; }).join(' ');
++		node.textContent = [cpu, radios && 'WiFi: ' + radios].filter(Boolean).join(', ') || '-';
++		node.title = stale ? _('Last sample') : '';
++		if (next < Infinity)
++			tempTimer = setTimeout(paint, Math.ceil(next - now));
++	}
++
++	paint();
++	return node;
++}
++
 +var callAccelerationStatus = rpc.declare({
 +	object: 'router.status',
 +	method: 'getAccelerationStatus',
@@ -43,9 +182,8 @@ Keep the existing system fields and the one-row layout.
 +	function expired() {
 +		if (generation !== ppeGeneration)
 +			return;
-+		var time = lastPPE && lastPPE.time;
 +		lastPPE = null;
-+		expiredPPE = 'PPE: ' + _('Sample expired') + (time ? ' · ' + time : '');
++		expiredPPE = '-';
 +		display(expiredPPE);
 +	}
 +
@@ -111,7 +249,7 @@ Keep the existing system fields and the one-row layout.
 +		}
 +
 +		var cold = s.coverage === 'no_sample' || s.coverage === 'stale' || s.coverage === 'clock_reset';
-+		display(expiredPPE || ('PPE: ' + (cold ? _('Sampling…') : _('Unavailable'))));
++		display(s.coverage === 'stale' ? '-' : expiredPPE || ('PPE: ' + (cold ? _('Sampling…') : _('Unavailable'))));
 +		// One cache-only retry covers the worker's two-second idle sleep.
 +		// Subsequent recovery uses the normal overview poll.
 +		if (cold && !retriedPPE) {
@@ -131,17 +269,23 @@ Keep the existing system fields and the one-row layout.
  return baseclass.extend({
  	title: _('System'),
  
-@@ -58,7 +176,8 @@
+ 	load: function() {
++		var tempStarted = performance.now();
+ 		return Promise.all([
+ 			L.resolveDefault(callSystemBoard(), {}),
+ 			L.resolveDefault(callSystemInfo(), {}),
+@@ -131,7 +312,9 @@
  			L.resolveDefault(callTempInfo(), {}),
  			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
  			L.resolveDefault(callGetUnixtime(), 0),
 -			uci.load('system')
 +			uci.load('system'),
-+			readAcceleration()
++			readAcceleration(),
++			tempStarted
  		]);
  	},
  
-@@ -104,7 +223,8 @@
+@@ -177,9 +360,13 @@
  				systeminfo.load[1] / 65535.0,
  				systeminfo.load[2] / 65535.0
  			) : null,
@@ -150,7 +294,12 @@ Keep the existing system fields and the one-row layout.
 +			_('Hardware acceleration engines'), renderAcceleration(data[9])
  		];
  
++		if (boardinfo.board_name === 'bananapi,bpi-r4')
++			tempinfo = { tempinfo: renderTemperature(tempinfo, systeminfo.uptime, data[10]) };
++
  		if (tempinfo.tempinfo) {
+ 			fields.splice(6, 0, _('Temperature'));
+ 			fields.splice(7, 0, tempinfo.tempinfo);
 --- a/feeds/luci/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
 +++ b/feeds/luci/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
 @@ -11,7 +11,8 @@
