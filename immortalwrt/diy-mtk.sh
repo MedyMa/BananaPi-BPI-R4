@@ -116,15 +116,20 @@ configure_luci() {
     local build_root="${GITHUB_WORKSPACE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
     local patch_dir="$build_root/patches/feeds/luci"
     local cpu="$patch_dir/1018-luci-r4-cpuinfo.patch"
-    if ! git apply --reverse --check "$cpu" >/dev/null 2>&1; then
-        git apply "$cpu" || exit 1
-    fi
     local overview="$patch_dir/1019-luci-system-acceleration-row.patch"
-    local index
+    local index series
     local -a wireless=("$patch_dir"/102[0-9]-luci-mtwifi-*.patch)
 
-    if ! git apply --reverse --check "$overview" >/dev/null 2>&1; then
-        git apply "$overview"
+    # 1019 changes the context of 1018. Reverse-check the pair as one series.
+    [ -s "$cpu" ] && [ -s "$overview" ] || return 1
+    series=$(cat "$cpu" "$overview") || return 1
+    if ! git apply --reverse --check - <<<"$series" 2>/dev/null; then
+        if git apply --reverse --check "$cpu" 2>/dev/null; then
+            git apply "$overview" || return 1
+        else
+            git apply - <<<"$series" || return 1
+        fi
+        git apply --reverse --check - <<<"$series" || return 1
     fi
     local station_patches=("$patch_dir/1030-mtwifi-overview-station-host.patch" "$patch_dir/1031-mtwifi-wireless-station-hints.patch")
     if ! git apply --reverse --check "${station_patches[@]}" 2>/dev/null; then
