@@ -6,13 +6,15 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 
 --- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
-@@ -113,6 +113,57 @@
+@@ -111,6 +111,62 @@
+ 		}
+ 	}
  	return version;
- }
- 
++}
++
 +// Reading the Wi-Fi driver synchronously here blocks every rpcd caller.
 +// Keep the original display format and run only the fixed, read-only helper.
-+let tempBus, tempPending, tempStarted, tempWifi;
++let tempBus, tempPending, tempFinished, tempWifiAt, tempWifi;
 +function r4Temperature(req) {
 +	let ts = clock(true);
 +	let now = ts[0] * 1000 + int(ts[1] / 1000000);
@@ -30,41 +32,44 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +		return { tempinfo: cpu + (wifi ? (cpu ? ', ' : '') + wifi : '') };
 +	}
 +
-+	// Coalesce simultaneous page loads. Never extend the age of an old
-+	// radio sample by returning it as a new measurement.
-+	if (tempStarted != null && now >= tempStarted && now - tempStarted < 2000)
-+		return { ...result(tempWifi), age_ms: now - tempStarted };
-+	if (tempPending && now >= tempStarted && now - tempStarted < 6000)
++	// Coalesce callers and date CPU and Wi-Fi independently. A completed
++	// slow radio read remains available to the next normal overview poll.
++	function cached() {
++		let age = tempWifiAt != null ? now - tempWifiAt : -1;
++		if (tempWifi && age >= 0 && age < 15000)
++			return { ...result(tempWifi), age_ms: age, cpu_age_ms: 0, wifi_age_ms: age };
 +		return result(null);
++	}
++	if (tempPending || (tempFinished != null && now >= tempFinished && now - tempFinished < 5000))
++		return cached();
 +	if (!access('/sbin/tempinfo'))
-+		return result(null);
-+	tempBus = tempBus || connect();
++		return cached();
++	tempBus = tempBus || connect(null, 6);
 +	if (!tempBus)
-+		return result(null);
-+	tempStarted = now;
-+	tempWifi = null;
++		return cached();
 +	let task = tempBus.defer('file', 'exec', { command: '/sbin/tempinfo' }, function(rc, reply) {
 +		let text = (!rc && reply?.code == 0) ? trim(reply.stdout || '') : '';
 +		let m = match(text, /(^|, )(WiFi: [^\r\n]{1,192})$/);
 +		let wifi = m ? m[2] : null;
-+		if (tempStarted == now) {
-+			tempPending = null;
++		let done = clock(true);
++		tempFinished = done[0] * 1000 + int(done[1] / 1000000);
++		tempPending = null;
++		if (wifi) {
++			tempWifiAt = now;
 +			tempWifi = wifi;
 +		}
 +		req.reply(result(wifi));
 +	});
 +	if (!task) {
-+		tempBus = tempPending = tempStarted = null;
-+		return result(null);
++		tempBus = tempPending = null;
++		return cached();
 +	}
 +	tempPending = task;
 +	return task;
-+}
-+
+ }
+ 
  const methods = {
- 	getVersion: {
- 		call: function(request) {
-@@ -802,7 +853,10 @@
+@@ -802,7 +858,10 @@
  	},
  
  	getTempInfo: {
@@ -78,16 +83,17 @@ sensor independently. Keep the existing PPE sampling and retry policy.
  
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -115,13 +115,194 @@
+@@ -115,23 +115,253 @@
  
  var callTempInfo = rpc.declare({
  	object: 'luci',
 -	method: 'getTempInfo'
+-});
 +	method: 'getTempInfo',
 +	reject: true,
 +	nobatch: true
- });
- 
++});
++
 +// Keep the existing single temperature row. A reading on one band must
 +// never extend another sensor's lifetime. Do not retain it across boots.
 +var temperatures = new Map(), tempTimer, tempUptime, tempGeneration = 0;
@@ -100,25 +106,52 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +		tempUptime = uptime;
 +	}
 +
-+	var age = reply?.age_ms ?? 0;
-+	var text = typeof reply?.tempinfo === 'string' ? reply.tempinfo.trim() : '';
-+	if (text.length <= 256 && Number.isSafeInteger(age) && age >= 0 && age < 15000) {
-+		var at = started - age;
-+		function save(key, value, order) {
-+			if (!/^-?\d{1,3}(?:\.\d{1,2})?°C$/.test(value) ||
-+			    parseFloat(value) < -50 || parseFloat(value) > 150) return;
++	function accept(reply, started) {
++		var legacyAge = reply?.age_ms ?? 0;
++		var cpuAge = reply?.cpu_age_ms ?? legacyAge;
++		var wifiAge = reply?.wifi_age_ms ?? legacyAge;
++		var text = typeof reply?.tempinfo === 'string' ? reply.tempinfo.trim() : '';
++		function validAge(age) {
++			return Number.isSafeInteger(age) && age >= 0 && age < 15000;
++		}
++		function validValue(value) {
++			return /^-?\d{1,3}(?:\.\d{1,2})?°C$/.test(value) &&
++			    parseFloat(value) >= -50 && parseFloat(value) <= 150;
++		}
++		function save(key, value, order, at) {
 +			if (!temperatures.has(key) || at >= temperatures.get(key).at)
 +				temperatures.set(key, { value: value, at: at, order: order });
 +		}
-+
++		if (!text || text.length > 256) return;
 +		var parts = text.split(/,\s*/);
-+		if (parts[0].startsWith('CPU: '))
-+			save('CPU', parts.shift().slice(5).trim(), 0);
-+		if (parts[0]?.startsWith('WiFi: '))
-+			parts[0].slice(6).trim().split(/\s+/).forEach(function(word, i) {
-+				var pair = /^((?:2\.4G|5G|6G|[a-zA-Z][\w.-]{0,14}):)?(.+)$/.exec(word);
-+				if (pair) save(pair[1] || '#' + i, pair[2], parseFloat(pair[1]) || (10 + i));
-+			});
++		if (parts[0].startsWith('CPU: ')) {
++			var cpu = parts.shift().slice(5).trim();
++			if (validAge(cpuAge) && validValue(cpu))
++				save('CPU', cpu, 0, started - cpuAge);
++		}
++		if (!parts[0]?.startsWith('WiFi: ') || !validAge(wifiAge)) return;
++		var radios = [], labels = new Set(), grouped = false;
++		parts[0].slice(6).trim().split(/\s+/).forEach(function(word, i) {
++			var pair = /^((?:2\.4G|5G|6G|[a-zA-Z][\w.-]{0,14}):)?(.+)$/.exec(word);
++			if (!pair || !validValue(pair[2])) return;
++			if (!pair[1] || labels.has(pair[1])) grouped = true;
++			labels.add(pair[1]);
++			radios.push({ label: pair[1], value: pair[2], order: parseFloat(pair[1]) || (10 + i) });
++		});
++		if (!radios.length) return;
++		var at = started - wifiAge;
++		if (grouped || temperatures.has('#wifi')) {
++			// Anonymous or duplicate labels have no stable identity. Replace
++			// their whole snapshot rather than merging positions across polls.
++			for (var [key, entry] of temperatures)
++				if (key !== 'CPU' && entry.at > at) return;
++			for (var key of temperatures.keys())
++				if (key !== 'CPU') temperatures.delete(key);
++		}
++		if (grouped)
++			save('#wifi', radios.map(function(r) { return (r.label || '') + r.value; }).join(' '), 10, at);
++		else
++			radios.forEach(function(r) { save(r.label, r.value, r.order, at); });
 +	}
 +
 +	function paint() {
@@ -146,6 +179,16 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +	}
 +
 +	paint();
++	if (reply?.pending) {
++		reply.pending.then(function(value) {
++			if (generation !== tempGeneration) return;
++			accept(value, started);
++			paint();
++		});
++	} else {
++		accept(reply, started);
++		paint();
++	}
 +	return node;
 +}
 +
@@ -265,17 +308,31 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +	update(result);
 +	return node;
 +}
-+
+ 
  return baseclass.extend({
  	title: _('System'),
  
  	load: function() {
 +		var tempStarted = performance.now();
++		var board = L.resolveDefault(callSystemBoard(), {});
++		var pendingTemp = L.resolveDefault(Promise.resolve().then(function() { return callTempInfo(); }), {});
  		return Promise.all([
- 			L.resolveDefault(callSystemBoard(), {}),
+-			L.resolveDefault(callSystemBoard(), {}),
++			board,
  			L.resolveDefault(callSystemInfo(), {}),
-@@ -131,7 +312,9 @@
- 			L.resolveDefault(callTempInfo(), {}),
+ 			L.resolveDefault(callCPUBench(), {}),
+ 			L.resolveDefault(callCPUInfo(), {}),
+ 			readCPUUsage(),
+-			L.resolveDefault(callTempInfo(), {}),
++			board.then(function(info) {
++				if (info.board_name !== 'bananapi,bpi-r4')
++					return pendingTemp;
++				var timer;
++				return { pending: Promise.race([
++					pendingTemp,
++					new Promise(function(resolve) { timer = setTimeout(resolve, 6500, {}); })
++				]).finally(function() { clearTimeout(timer); }) };
++			}),
  			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
  			L.resolveDefault(callGetUnixtime(), 0),
 -			uci.load('system')
@@ -285,7 +342,7 @@ sensor independently. Keep the existing PPE sampling and retry policy.
  		]);
  	},
  
-@@ -177,9 +360,13 @@
+@@ -177,8 +407,12 @@
  				systeminfo.load[1] / 65535.0,
  				systeminfo.load[2] / 65535.0
  			) : null,
@@ -293,13 +350,12 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +			_('CPU usage (%)'),    cpuusage.cpuusage,
 +			_('Hardware acceleration engines'), renderAcceleration(data[9])
  		];
- 
++
 +		if (boardinfo.board_name === 'bananapi,bpi-r4')
 +			tempinfo = { tempinfo: renderTemperature(tempinfo, systeminfo.uptime, data[10]) };
-+
+ 
  		if (tempinfo.tempinfo) {
  			fields.splice(6, 0, _('Temperature'));
- 			fields.splice(7, 0, tempinfo.tempinfo);
 --- a/feeds/luci/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
 +++ b/feeds/luci/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
 @@ -11,7 +11,8 @@
