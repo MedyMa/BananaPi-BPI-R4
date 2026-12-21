@@ -1,9 +1,80 @@
-Subject: [PATCH] status: use the R4 CPU properties without a benchmark subprocess
+Subject: [PATCH] status: read R4 CPU properties and sample aggregate CPU ticks without subprocesses
 
 --- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
-@@ -643,20 +643,43 @@ const methods = {
+@@ -14,4 +14,71 @@
+ import timezones from 'luci.zoneinfo';
  
++
++// rpcd runs synchronous calls in one persistent VM per script. Only this
++// closure owns the baseline. Never sleep, shell out or share a temp file.
++let cpuBase, cpuLast;
++
++function cpuSample(line, now) {
++	if (cpuBase && (now < cpuBase.at || now - cpuBase.at > 15000)) {
++		cpuBase = null;
++		cpuLast = null;
++	}
++
++	function cached(state) {
++		if (cpuLast && now >= cpuLast.at && now - cpuLast.at < 8000)
++			return { cpuusage: cpuLast.text, age_ms: now - cpuLast.at, state };
++		return { state: state == 'cached' ? 'warming' : state };
++	}
++
++	let fields = split(trim(line || ''), /[ \t]+/);
++	if (fields[0] != 'cpu' || length(fields) < 9)
++		return cached('unavailable');
++
++	// user, nice, system, idle, iowait, irq, softirq, steal.
++	// guest and guest_nice are already included in user and nice.
++	let counters = [];
++	for (let i = 1; i <= 8; i++) {
++		if (!match(fields[i], /^[0-9]{1,15}$/))
++			return cached('unavailable');
++		push(counters, int(fields[i], 10));
++	}
++	let prev = cpuBase;
++	if (prev && now - prev.at < 250)
++		return cached('cached');
++	cpuBase = { at: now, counters };
++	if (!prev)
++		return { state: 'warming' };
++
++	let total = 0, idle = 0;
++	for (let i = 0; i < 8; i++) {
++		let delta = counters[i] - prev.counters[i];
++		if (delta < 0) {
++			cpuLast = null;
++			return { state: 'warming' };
++		}
++		total += delta;
++		if (i == 3) // BusyBox top: subtract only idle, keep iowait in total.
++			idle += delta;
++	}
++	if (!total)
++		return cached('unavailable');
++
++	let busy = total - idle;
++	let percent = int((busy * 100 + total / 2) / total);
++	// Only report endpoint percentages when measured exactly.
++	let text = (busy && !percent) ? '<1%' :
++		(idle && percent == 100) ? '>99%' : percent + '%';
++	cpuLast = { text, at: now };
++	return { cpuusage: text, age_ms: 0, state: 'fresh' };
++}
++
++function cpuUsage() {
++	let fd = open('/proc/stat', 'r');
++	let line = fd ? fd.read('line') : null;
++	if (fd)
++		fd.close();
++	let t = clock(true);
++	return cpuSample(line, t[0] * 1000 + int(t[1] / 1000000));
++}
+ 
+ function shellquote(s) {
+@@ -644,35 +711,46 @@
  	getCPUInfo: {
  		call: function() {
 +			// R4: do not block rpcd in popen()/fread() while a synthetic
@@ -56,10 +127,26 @@ Subject: [PATCH] status: use the R4 CPU properties without a benchmark subproces
  		}
  	},
  
+ 	getCPUUsage: {
+-		call: function() {
+-			const fd = popen('top -n1 | awk \'/^CPU/ {printf("%d%", 100 - $8)}\'');
+-			if (fd) {
+-				let cpuusage = fd.read('all');
+-				if (!cpuusage)
+-					cpuusage = '?';
+-				fd.close();
+-
+-				return { cpuusage: cpuusage };
+-			} else {
+-				return { cpuusage: error() };
+-			}
+-		}
++		call: cpuUsage
+ 	},
+ 
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -23,6 +23,25 @@ var callCPUBench = rpc.declare({
- 	method: 'getCPUBench'
+@@ -24,4 +24,23 @@
  });
  
 +// Old RPC versions put arbitrary popen errors in cpuinfo. Accept the
@@ -83,13 +170,78 @@ Subject: [PATCH] status: use the R4 CPU properties without a benchmark subproces
 +
  var callCPUInfo = rpc.declare({
  	object: 'luci',
- 	method: 'getCPUInfo'
-@@ -82,7 +101,7 @@ return baseclass.extend({
- 		var fields = [
+@@ -31,6 +50,60 @@
+ var callCPUUsage = rpc.declare({
+ 	object: 'luci',
+-	method: 'getCPUUsage'
++	method: 'getCPUUsage',
++	reject: true,
++	nobatch: true
+ });
++
++// A cold rpcd needs two observations. Do not delay the other System rows.
++var cpuCache, cpuGeneration = 0, cpuTimer;
++function readCPUUsage() {
++	var node = E('span', {}, [ '—' ]);
++	var generation = ++cpuGeneration;
++	clearTimeout(cpuTimer);
++
++	function display(stale) {
++		if (generation !== cpuGeneration) return;
++		clearTimeout(cpuTimer);
++		var remaining = cpuCache && cpuCache.until - performance.now();
++		if (!(remaining > 0)) {
++			cpuCache = null;
++			node.textContent = '—';
++			node.title = _('Sample expired');
++			return;
++		}
++		node.textContent = cpuCache.text + (stale ? ' *' : '');
++		node.title = stale ? _('Last sample') : '';
++		cpuTimer = setTimeout(function() { display(stale); }, Math.ceil(remaining));
++	}
++
++	function request(retry) {
++		if (generation !== cpuGeneration) return;
++		var started = performance.now(), timeout;
++		Promise.race([
++			Promise.resolve().then(function() { return callCPUUsage(); }).catch(function() { return null; }),
++			new Promise(function(resolve) { timeout = setTimeout(resolve, 1200, null); })
++		]).then(function(reply) {
++			clearTimeout(timeout);
++			if (generation !== cpuGeneration) return;
++			var value = reply && reply.cpuusage, stale = true;
++			if (reply && reply.state === 'warming') {
++				cpuCache = null;
++				display(false);
++				if (retry) setTimeout(function() { request(false); }, 350);
++				return;
++			}
++			if (typeof value === 'string' && /^(?:100|0|[1-9][0-9]?|<1|>99)%$/.test(value) &&
++			    Number.isSafeInteger(reply.age_ms) && reply.age_ms >= 0 &&
++			    ['fresh', 'cached', 'unavailable'].includes(reply.state)) {
++				cpuCache = { text: value, until: started + 8000 - reply.age_ms };
++				stale = reply.state !== 'fresh';
++			}
++			display(stale);
++		});
++	}
++	display(true);
++	request(true);
++	return { cpuusage: node };
++}
+ 
+ var callTempInfo = rpc.declare({
+@@ -48,4 +121,4 @@
+ 			L.resolveDefault(callCPUBench(), {}),
+ 			L.resolveDefault(callCPUInfo(), {}),
+-			L.resolveDefault(callCPUUsage(), {}),
++			readCPUUsage(),
+ 			L.resolveDefault(callTempInfo(), {}),
+@@ -83,5 +156,5 @@
  			_('Hostname'),         boardinfo.hostname,
  			_('Model'),            boardinfo.model + cpubench.cpubench,
 -			_('Architecture'),     cpuinfo.cpuinfo || boardinfo.system,
 +			_('Architecture'),     cpuDescription(cpuinfo, boardinfo),
  			_('Target Platform'),  (L.isObject(boardinfo.release) ? boardinfo.release.target : ''),
  			_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || ''),
- 			_('Kernel Version'),   boardinfo.kernel,
