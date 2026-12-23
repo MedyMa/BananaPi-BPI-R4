@@ -109,11 +109,8 @@
  				var row = [
 --- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
-@@ -44,125 +44,6 @@
- 		}
- 	}
- 	return version;
--}
+@@ -170,122 +170,3 @@
+ }
 -
 -function normalizeMac(mac) {
 -	return mac ? uc(mac) : '';
@@ -232,7 +229,7 @@
 -	fd.close();
 -
 -	return hints;
- }
+-}
  
  const methods = {
 @@ -815,30 +696,13 @@
