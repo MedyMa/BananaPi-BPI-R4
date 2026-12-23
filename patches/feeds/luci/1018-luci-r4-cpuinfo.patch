@@ -146,7 +146,7 @@ Subject: [PATCH] status: read R4 CPU properties and sample aggregate CPU ticks w
  
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -24,4 +24,23 @@
+@@ -31,4 +31,23 @@
  });
  
 +// Old RPC versions put arbitrary popen errors in cpuinfo. Accept the
@@ -170,7 +170,7 @@ Subject: [PATCH] status: read R4 CPU properties and sample aggregate CPU ticks w
 +
  var callCPUInfo = rpc.declare({
  	object: 'luci',
-@@ -31,6 +50,60 @@
+@@ -38,5 +57,7 @@
  var callCPUUsage = rpc.declare({
  	object: 'luci',
 -	method: 'getCPUUsage'
@@ -178,67 +178,8 @@ Subject: [PATCH] status: read R4 CPU properties and sample aggregate CPU ticks w
 +	reject: true,
 +	nobatch: true
  });
-+
-+// A cold rpcd needs two observations. Do not delay the other System rows.
-+var cpuCache, cpuGeneration = 0, cpuTimer;
-+function readCPUUsage() {
-+	var node = E('span', {}, [ '—' ]);
-+	var generation = ++cpuGeneration;
-+	clearTimeout(cpuTimer);
-+
-+	function display(stale) {
-+		if (generation !== cpuGeneration) return;
-+		clearTimeout(cpuTimer);
-+		var remaining = cpuCache && cpuCache.until - performance.now();
-+		if (!(remaining > 0)) {
-+			cpuCache = null;
-+			node.textContent = '—';
-+			node.title = _('Sample expired');
-+			return;
-+		}
-+		node.textContent = cpuCache.text + (stale ? ' *' : '');
-+		node.title = stale ? _('Last sample') : '';
-+		cpuTimer = setTimeout(function() { display(stale); }, Math.ceil(remaining));
-+	}
-+
-+	function request(retry) {
-+		if (generation !== cpuGeneration) return;
-+		var started = performance.now(), timeout;
-+		Promise.race([
-+			Promise.resolve().then(function() { return callCPUUsage(); }).catch(function() { return null; }),
-+			new Promise(function(resolve) { timeout = setTimeout(resolve, 1200, null); })
-+		]).then(function(reply) {
-+			clearTimeout(timeout);
-+			if (generation !== cpuGeneration) return;
-+			var value = reply && reply.cpuusage, stale = true;
-+			if (reply && reply.state === 'warming') {
-+				cpuCache = null;
-+				display(false);
-+				if (retry) setTimeout(function() { request(false); }, 350);
-+				return;
-+			}
-+			if (typeof value === 'string' && /^(?:100|0|[1-9][0-9]?|<1|>99)%$/.test(value) &&
-+			    Number.isSafeInteger(reply.age_ms) && reply.age_ms >= 0 &&
-+			    ['fresh', 'cached', 'unavailable'].includes(reply.state)) {
-+				cpuCache = { text: value, until: started + 8000 - reply.age_ms };
-+				stale = reply.state !== 'fresh';
-+			}
-+			display(stale);
-+		});
-+	}
-+	display(true);
-+	request(true);
-+	return { cpuusage: node };
-+}
  
- var callTempInfo = rpc.declare({
-@@ -48,4 +121,4 @@
- 			L.resolveDefault(callCPUBench(), {}),
- 			L.resolveDefault(callCPUInfo(), {}),
--			L.resolveDefault(callCPUUsage(), {}),
-+			readCPUUsage(),
- 			L.resolveDefault(callTempInfo(), {}),
-@@ -83,5 +156,5 @@
+@@ -94,5 +115,5 @@
  			_('Hostname'),         boardinfo.hostname,
  			_('Model'),            boardinfo.model + cpubench.cpubench,
 -			_('Architecture'),     cpuinfo.cpuinfo || boardinfo.system,

@@ -1,13 +1,8 @@
-Subject: [PATCH] luci: stabilize R4 temperatures and show a dash for expired PPE
-
-Keep the system table layout and the original CPU and WiFi labels.
-Read the CPU zone by type, defer the radio helper and expire each
-sensor independently. Keep the existing PPE sampling and retry policy.
+Subject: [PATCH] status: refresh CPU, temperature and PPE across overview navigation
 
 --- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
 +++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
-@@ -111,6 +111,62 @@
- 		}
+@@ -112,4 +112,60 @@
  	}
  	return version;
 +}
@@ -68,9 +63,7 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +	return task;
  }
  
- const methods = {
-@@ -802,7 +858,10 @@
- 	},
+@@ -803,5 +859,8 @@
  
  	getTempInfo: {
 -		call: function() {
@@ -80,33 +73,163 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +
  			if (!access('/sbin/tempinfo'))
  				return {};
- 
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -115,23 +115,253 @@
+@@ -63,6 +63,273 @@
  
- var callTempInfo = rpc.declare({
- 	object: 'luci',
+-var callTempInfo = rpc.declare({
+-	object: 'luci',
 -	method: 'getTempInfo'
 -});
++var queryTemperature = rpc.declare({
++	object: 'luci',
 +	method: 'getTempInfo',
 +	reject: true,
 +	nobatch: true
 +});
 +
-+// Keep the existing single temperature row. A reading on one band must
-+// never extend another sensor's lifetime. Do not retain it across boots.
-+var temperatures = new Map(), tempTimer, tempUptime, tempGeneration = 0;
-+function renderTemperature(reply, uptime, started) {
-+	var node = E('span', {}, [ '-' ]);
-+	var generation = ++tempGeneration;
-+	if (Number.isSafeInteger(uptime) && uptime >= 0) {
-+		if (uptime < tempUptime)
-+			temperatures.clear();
-+		tempUptime = uptime;
++var callAccelerationStatus = rpc.declare({
++	object: 'router.status',
++	method: 'getAccelerationStatus',
++	nobatch: true
++});
++
++
++// LuCI replaces the whole table on a successful poll. The three optional
++// RPCs have independent lifetimes and can finish between table renders.
++var live;
++function systemSamples(board, uptime, r4) {
++	var identity = JSON.stringify([board.board_name, board.hostname, board.release?.revision]);
++	if (live && (live.identity !== identity || uptime < live.uptime))
++		live.stop();
++	if (live) {
++		live.uptime = uptime;
++		live.refresh();
++		return live;
 +	}
 +
-+	function accept(reply, started) {
++	var cpu = E('span'), temp = E('span');
++	var ppe = E('span', { style: 'display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis' });
++	var temperatures = new Map(), checkedPPE, lastPPE, cpuCache;
++	var slots = [], stopped = false, suspended = false, paused = false;
++	var view = live = { identity, uptime, cpu, temp, ppe, refresh, stop };
++
++	function visible() {
++		return !stopped && !suspended && !document.hidden && cpu.isConnected;
++	}
++
++	function schedule(node, call, timeout, accept, paint) {
++		var timer, expiry, generation = 0, pending = false, next = 0, retry = true;
++		function draw(resuming) {
++			clearTimeout(expiry);
++			var deadline = paint(node);
++			if (resuming && !Number.isFinite(deadline))
++				show(node, '');
++			if (Number.isFinite(deadline))
++				expiry = setTimeout(draw, Math.max(1, Math.ceil(deadline - performance.now())));
++		}
++		function pause() {
++			generation++;
++			pending = false;
++			clearTimeout(timer);
++			clearTimeout(expiry);
++			node.title = _('Last sample');
++			next = 0;
++		}
++		function run() {
++			if (stopped || suspended || document.hidden || pending || performance.now() < next) return;
++			clearTimeout(timer);
++			var seq = ++generation, started = performance.now(), limit;
++			pending = true;
++			Promise.race([
++				Promise.resolve().then(function() { return call(); }).catch(function() { return null; }),
++				new Promise(function(resolve) { limit = setTimeout(resolve, timeout, null); })
++			]).then(function(reply) {
++				clearTimeout(limit);
++				if (seq !== generation) return;
++				pending = false;
++				var delay = accept(reply || {}, started);
++				draw();
++				// Retry one cold read, then fall back to the normal cadence.
++				var wait = delay && retry ? delay : 5000;
++				retry = !delay || !retry;
++				next = performance.now() + wait;
++				timer = setTimeout(function tick() {
++					if (!cpu.isConnected) { stop(); return; }
++					if (!cpu.getClientRects().length) {
++						timer = setTimeout(tick, 5000);
++						return;
++					}
++					if (visible()) {
++						if (next > performance.now())
++							timer = setTimeout(tick, Math.ceil(next - performance.now()));
++						else run();
++					}
++				}, wait);
++			});
++		}
++		node.textContent = _('Sampling…');
++		slots.push({ run, pause, draw });
++	}
++	function refresh() {
++		slots.forEach(function(slot) { slot.run(); });
++	}
++	function pause() {
++		suspended = true;
++		slots.forEach(function(slot) { slot.pause(); });
++	}
++	function pollStopped() {
++		paused = true;
++		pause();
++	}
++	function pollStarted() {
++		paused = false;
++		if (suspended) resume();
++	}
++	function resume() {
++		if (document.hidden || paused) { pause(); return; }
++		if (!cpu.isConnected) { stop(); return; }
++		if (!suspended) return;
++		suspended = false;
++		slots.forEach(function(slot) { slot.draw(true); });
++		refresh();
++	}
++	function stop() {
++		if (stopped) return;
++		stopped = true;
++		pause();
++		document.removeEventListener('poll-stop', pollStopped);
++		document.removeEventListener('poll-start', pollStarted);
++		document.removeEventListener('visibilitychange', resume);
++		window.removeEventListener('pagehide', pause);
++		window.removeEventListener('pageshow', resume);
++		live = null;
++	}
++	function show(node, text, stale) {
++		node.textContent = text || _('Sampling…');
++		node.title = stale ? _('Last sample') : '';
++	}
++	schedule(cpu, callCPUUsage, 2500, function(reply, started) {
++		var value = reply.cpuusage;
++		if (reply.state === 'warming') { cpuCache = null; return 350; }
++		if (typeof value === 'string' && /^(?:100|0|[1-9][0-9]?|<1|>99)%$/.test(value) &&
++		    Number.isSafeInteger(reply.age_ms) && reply.age_ms >= 0 &&
++		    ['fresh', 'cached', 'unavailable'].includes(reply.state))
++			cpuCache = { text: value, until: started + 8000 - reply.age_ms, stale: reply.state !== 'fresh' };
++		else if (cpuCache)
++			cpuCache.stale = true;
++	}, function(node) {
++		if (!cpuCache || cpuCache.until <= performance.now()) {
++			show(node, cpuCache ? '—' : '');
++			return;
++		}
++		show(node, cpuCache.text, cpuCache.stale);
++		return cpuCache.until;
++	});
++
++	var tempStarted = 0;
++	function acceptTemperature(reply, started) {
++		tempStarted = started;
 +		var legacyAge = reply?.age_ms ?? 0;
 +		var cpuAge = reply?.cpu_age_ms ?? legacyAge;
 +		var wifiAge = reply?.wifi_age_ms ?? legacyAge;
@@ -154,9 +277,7 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +			radios.forEach(function(r) { save(r.label, r.value, r.order, at); });
 +	}
 +
-+	function paint() {
-+		if (generation !== tempGeneration) return;
-+		clearTimeout(tempTimer);
++	function paintTemperature(node) {
 +		var now = performance.now(), next = Infinity, stale = false;
 +		var cpu = '', wifi = [];
 +		temperatures.forEach(function(entry, key) {
@@ -166,7 +287,7 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +				return;
 +			}
 +			next = Math.min(next, until);
-+			if (entry.at < started) stale = true;
++			if (entry.at < tempStarted) stale = true;
 +			if (key === 'CPU') cpu = 'CPU: ' + entry.value;
 +			else wifi.push({ order: entry.order, text: (key[0] === '#' ? '' : key) + entry.value });
 +		});
@@ -174,75 +295,18 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +		var radios = wifi.map(function(w) { return w.text; }).join(' ');
 +		node.textContent = [cpu, radios && 'WiFi: ' + radios].filter(Boolean).join(', ') || '-';
 +		node.title = stale ? _('Last sample') : '';
-+		if (next < Infinity)
-+			tempTimer = setTimeout(paint, Math.ceil(next - now));
++		return next;
 +	}
 +
-+	paint();
-+	if (reply?.pending) {
-+		reply.pending.then(function(value) {
-+			if (generation !== tempGeneration) return;
-+			accept(value, started);
-+			paint();
-+		});
-+	} else {
-+		accept(reply, started);
-+		paint();
-+	}
-+	return node;
-+}
++	if (r4)
++		schedule(temp, queryTemperature, 6500, acceptTemperature, paintTemperature);
 +
-+var callAccelerationStatus = rpc.declare({
-+	object: 'router.status',
-+	method: 'getAccelerationStatus',
-+	nobatch: true
-+});
-+
-+// Bound the wait for this optional field independently of the rest of System.
-+function readAcceleration() {
-+	var timer;
-+	return Promise.race([
-+		L.resolveDefault(callAccelerationStatus(), null).then(function(status) {
-+			return { status: status, received: performance.now() };
-+		}),
-+		new Promise(function(resolve) { timer = setTimeout(resolve, 1500, null); })
-+	]).finally(function() { clearTimeout(timer); });
-+}
-+
-+var lastPPE, checkedPPE, expiredPPE, ppeTimer;
-+var ppeGeneration = 0, retriedPPE = false;
-+
-+function renderAcceleration(result) {
-+	var node = E('span', { style: 'display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis' });
-+	var generation = ++ppeGeneration;
-+	clearTimeout(ppeTimer);
-+
-+	function display(text, title) {
-+		node.textContent = text;
-+		node.title = title || text;
-+	}
-+
-+	function expired() {
-+		if (generation !== ppeGeneration)
-+			return;
-+		lastPPE = null;
-+		expiredPPE = '-';
-+		display(expiredPPE);
-+	}
-+
-+	function update(reply) {
-+		if (generation !== ppeGeneration)
-+			return;
-+
-+		var s = reply && reply.status || {};
-+		var now = performance.now();
++	schedule(ppe, callAccelerationStatus, 2500, function(s, started) {
 +		var checked = s.checked_uptime;
 +		var validClock = Number.isSafeInteger(checked) && checked >= 0;
 +		var reset = validClock && checked < checkedPPE;
-+		if (reset)
-+			retriedPPE = false;
 +		if (reset || s.coverage === 'clock_reset')
-+			lastPPE = expiredPPE = null;
++			lastPPE = null;
 +		if (validClock)
 +			checkedPPE = checked;
 +
@@ -261,117 +325,76 @@ sensor independently. Keep the existing PPE sampling and retry policy.
 +			p.ipv4 + p.ipv6 + p.other === p.bound && p.bound <= p.capacity;
 +
 +		if (valid) {
-+			// Other overview modules may delay rendering after this reply.
-+			expiredPPE = null;
-+			var deadline = reply.received + (21 - age) * 1000;
++			var deadline = started + (21 - age) * 1000;
 +			if (lastPPE && lastPPE.sampled === sampled)
 +				deadline = Math.min(deadline, lastPPE.deadline);
-+			var wall = Number(s.sampled_at);
-+			var stamp = Number.isSafeInteger(wall) && wall > 0 && wall < 8640000000000
-+				? new Date(wall * 1000).toTimeString().slice(0, 8) : '';
-+			lastPPE = { sampled: sampled, deadline: deadline, time: stamp,
-+				text: 'PPE IPv4: %d · IPv6: %d'.format(p.ipv4, p.ipv6) };
++			lastPPE = { sampled, deadline, text: 'PPE IPv4: %d · IPv6: %d'.format(p.ipv4, p.ipv6) };
++		} else {
++			if (s.coverage === 'stale' || (validClock && lastPPE && checked - lastPPE.sampled > 20))
++				lastPPE = null;
++			if (lastPPE) lastPPE.stale = true;
++			if (['no_sample', 'stale', 'clock_reset'].includes(s.coverage)) return 2200;
 +		}
-+
-+		if (lastPPE) {
-+			if (lastPPE.deadline <= now || s.coverage === 'stale' ||
-+			    (validClock && checked - lastPPE.sampled > 20)) {
-+				expired();
-+				return;
-+			}
-+			if (valid) {
-+				retriedPPE = false;
-+				display(lastPPE.text);
-+			}
-+			else {
-+				var label = _('Last sample') + (lastPPE.time ? ' ' + lastPPE.time : '');
-+				display(label, label + ' · ' + lastPPE.text);
-+			}
-+			ppeTimer = setTimeout(expired, lastPPE.deadline - now);
++	}, function(node) {
++		if (!lastPPE || lastPPE.deadline <= performance.now()) {
++			show(node, lastPPE ? '-' : '');
 +			return;
 +		}
-+
-+		var cold = s.coverage === 'no_sample' || s.coverage === 'stale' || s.coverage === 'clock_reset';
-+		display(s.coverage === 'stale' ? '-' : expiredPPE || ('PPE: ' + (cold ? _('Sampling…') : _('Unavailable'))));
-+		// One cache-only retry covers the worker's two-second idle sleep.
-+		// Subsequent recovery uses the normal overview poll.
-+		if (cold && !retriedPPE) {
-+			ppeTimer = setTimeout(function() {
-+				if (generation !== ppeGeneration || !node.isConnected || document.hidden)
-+					return;
-+				retriedPPE = true;
-+				readAcceleration().then(update);
-+			}, Math.max(0, reply.received + 2200 - now));
-+		}
-+	}
-+
-+	update(result);
-+	return node;
++		show(node, lastPPE.text, lastPPE.stale);
++		return lastPPE.deadline;
++	});
++	document.addEventListener('poll-stop', pollStopped);
++	document.addEventListener('poll-start', pollStarted);
++	document.addEventListener('visibilitychange', resume);
++	window.addEventListener('pagehide', pause);
++	window.addEventListener('pageshow', resume);
++	if (document.hidden) pause();
++	else refresh();
++	return view;
 +}
  
- return baseclass.extend({
- 	title: _('System'),
- 
+@@ -72,4 +339,9 @@
  	load: function() {
-+		var tempStarted = performance.now();
 +		var board = L.resolveDefault(callSystemBoard(), {});
-+		var pendingTemp = L.resolveDefault(Promise.resolve().then(function() { return callTempInfo(); }), {});
++		var isR4 = board.then(function(b) { return b.board_name === 'bananapi,bpi-r4'; });
++		var callTempInfo = function() {
++			return isR4.then(function(r4) { return r4 ? {} : queryTemperature(); });
++		};
  		return Promise.all([
 -			L.resolveDefault(callSystemBoard(), {}),
 +			board,
  			L.resolveDefault(callSystemInfo(), {}),
- 			L.resolveDefault(callCPUBench(), {}),
+@@ -77,3 +349,3 @@
  			L.resolveDefault(callCPUInfo(), {}),
- 			readCPUUsage(),
--			L.resolveDefault(callTempInfo(), {}),
-+			board.then(function(info) {
-+				if (info.board_name !== 'bananapi,bpi-r4')
-+					return pendingTemp;
-+				var timer;
-+				return { pending: Promise.race([
-+					pendingTemp,
-+					new Promise(function(resolve) { timer = setTimeout(resolve, 6500, {}); })
-+				]).finally(function() { clearTimeout(timer); }) };
-+			}),
- 			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
- 			L.resolveDefault(callGetUnixtime(), 0),
--			uci.load('system')
-+			uci.load('system'),
-+			readAcceleration(),
-+			tempStarted
- 		]);
- 	},
- 
-@@ -177,8 +407,12 @@
- 				systeminfo.load[1] / 65535.0,
- 				systeminfo.load[2] / 65535.0
+-			L.resolveDefault(callCPUUsage(), {}),
++			isR4,
+ 			L.resolveDefault(callTempInfo(), {}),
+@@ -90,3 +362,3 @@
+ 		    cpuinfo     = data[3],
+-		    cpuusage    = data[4],
++		    samples     = systemSamples(boardinfo, systeminfo.uptime, data[4]),
+ 		    tempinfo    = data[5],
+@@ -127,5 +399,8 @@
  			) : null,
 -			_('CPU usage (%)'),    cpuusage.cpuusage
-+			_('CPU usage (%)'),    cpuusage.cpuusage,
-+			_('Hardware acceleration engines'), renderAcceleration(data[9])
++			_('CPU usage (%)'),    samples.cpu,
++			_('Hardware acceleration engines'), samples.ppe
  		];
-+
-+		if (boardinfo.board_name === 'bananapi,bpi-r4')
-+			tempinfo = { tempinfo: renderTemperature(tempinfo, systeminfo.uptime, data[10]) };
  
++		if (data[4])
++			tempinfo = { tempinfo: samples.temp };
  		if (tempinfo.tempinfo) {
- 			fields.splice(6, 0, _('Temperature'));
 --- a/feeds/luci/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
 +++ b/feeds/luci/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
-@@ -11,7 +11,8 @@
- 			"ubus": {
- 				"luci": [ "getVersion", "getUnixtime", "getOdhcp6cStats", "getBuiltinEthernetPorts" ],
+@@ -13,3 +13,4 @@
  				"file": [ "list", "read" ],
 -				"system": [ "board", "info" ]
 +				"system": [ "board", "info" ],
 +				"router.status": [ "getAccelerationStatus" ]
  			}
- 		},
- 		"write": {
 --- a/feeds/luci/modules/luci-base/po/zh_Hans/base.po
 +++ b/feeds/luci/modules/luci-base/po/zh_Hans/base.po
-@@ -14937,3 +14937,18 @@
- 
+@@ -14938,2 +14938,17 @@
  msgid "Temperature"
  msgstr "温度"
 +

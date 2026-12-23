@@ -98,6 +98,23 @@ get_mt_wifi7_band_label() {
 	echo "$_mt_iface"
 }
 
+read_mt_temperature() {
+	local output
+	output="$(timeout -s KILL 1 "$1" "$2" stat 2>/dev/null)" || return 1
+	# Accept one complete driver field. A timeout can leave partial stdout.
+	printf '%s\n' "$output" | awk -F '=' '
+		$1 ~ /^[[:space:]]*CurrentTemperature[[:space:]]*$/ {
+			fields++
+			if (NF == 2 && $2 ~ /^[[:space:]]*-?[0-9]+[[:space:]]*$/ &&
+			    $2 + 0 >= -50 && $2 + 0 <= 150) {
+				value = $2 + 0
+				valid = 1
+			}
+		}
+		END { if (fields == 1 && valid) print value; else exit 1 }
+	'
+}
+
 get_mt_wifi7_temp() {
 	_mt_seen=""
 	_mt_wifi=""
@@ -121,17 +138,14 @@ get_mt_wifi7_temp() {
 		# CFG80211 builds disable WEXT private ioctls. mwctl returns the
 		# driver's statistics string through its native vendor command.
 		if command -v mwctl >/dev/null 2>&1; then
-			_mt_output="$(timeout -s KILL 1 mwctl "$_mt_iface" stat 2>/dev/null)"
-			_mt_temp="$(printf '%s\n' "$_mt_output" | sed -n 's/.*CurrentTemperature[[:space:]]*=[[:space:]]*\(-\{0,1\}[0-9]\+\).*/\1/p' | sed -n '1p')"
+			_mt_temp="$(read_mt_temperature mwctl "$_mt_iface")" || _mt_temp=""
 		fi
 
 		if [ -z "$_mt_temp" ] && command -v iwpriv >/dev/null 2>&1; then
-			_mt_output="$(timeout -s KILL 1 iwpriv "$_mt_iface" stat 2>/dev/null)"
-			_mt_temp="$(printf '%s\n' "$_mt_output" | sed -n 's/.*CurrentTemperature[[:space:]]*=[[:space:]]*\(-\{0,1\}[0-9]\+\).*/\1/p' | sed -n '1p')"
+			_mt_temp="$(read_mt_temperature iwpriv "$_mt_iface")" || _mt_temp=""
 		fi
 
 		[ -n "$_mt_temp" ] || continue
-		[ "$_mt_temp" -ge -50 ] && [ "$_mt_temp" -le 200 ] || continue
 		_mt_label="$(get_mt_wifi7_band_label "$_mt_iface")"
 		_mt_entry="${_mt_label}:${_mt_temp}°C"
 
