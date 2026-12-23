@@ -496,12 +496,14 @@ CONFIG_second_card=y
 CONFIG_second_card_name="MT7990"
 # CONFIG_third_card is not set
 CONFIG_PACKAGE_mtwifi-cfg=y
+CONFIG_PACKAGE_mtwifi-dot1x=y
 CONFIG_PACKAGE_be14-ucg=y
 CONFIG_PACKAGE_be14-ucg-gateway=y
 CONFIG_PACKAGE_luci-app-unifi=y
 CONFIG_PACKAGE_luci-i18n-unifi-zh-cn=y
 CONFIG_PACKAGE_luci-app-mtwifi-cfg=y
 CONFIG_PACKAGE_luci-i18n-mtwifi-cfg-zh-cn=y
+CONFIG_PACKAGE_luci-lib-uqr=y
 CONFIG_PACKAGE_wifi-scripts=y
 # CONFIG_PACKAGE_mtwifi-scripts is not set
 # CONFIG_WIFI_SCRIPTS_UCODE is not set
