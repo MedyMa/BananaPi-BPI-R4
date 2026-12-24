@@ -75,7 +75,7 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
  				return {};
 --- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
 +++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -63,6 +63,273 @@
+@@ -63,6 +63,339 @@
  
 -var callTempInfo = rpc.declare({
 -	object: 'luci',
@@ -100,6 +100,7 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +var live;
 +function systemSamples(board, uptime, r4) {
 +	var identity = JSON.stringify([board.board_name, board.hostname, board.release?.revision]);
++	if (live && (!board.board_name || !Number.isSafeInteger(uptime))) return live;
 +	if (live && (live.identity !== identity || uptime < live.uptime))
 +		live.stop();
 +	if (live) {
@@ -112,6 +113,63 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +	var ppe = E('span', { style: 'display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis' });
 +	var temperatures = new Map(), checkedPPE, lastPPE, cpuCache;
 +	var slots = [], stopped = false, suspended = false, paused = false;
++	// Keep the last measured values across a full refresh in this tab only.
++	// Board identity and boot epoch prevent reusing another router/boot's values.
++	var key = 'luci-r4-overview-samples-v1', origin = performance.timeOrigin;
++	var boot = board.board_name && board.hostname && Number.isSafeInteger(uptime) && uptime >= 0 ?
++		origin + performance.now() - uptime * 1000 : null;
++	var cached = {};
++	try {
++		var saved = JSON.parse(sessionStorage.getItem(key) || 'null');
++		if (boot !== null && saved && saved.identity === identity &&
++		    Number.isFinite(saved.boot) && Math.abs(saved.boot - boot) < 5000 &&
++		    Number.isSafeInteger(saved.uptime) && uptime >= saved.uptime &&
++		    saved.rows && typeof saved.rows === 'object')
++			cached = saved.rows;
++	} catch (_) {}
++	// Persist typed measurements, rather than rendered placeholders. A full
++	// reload can merge fresh per-radio values with the retained radio samples.
++	function persist() {
++		if (boot === null || stopped) return;
++		try {
++			sessionStorage.setItem(key, JSON.stringify({
++				identity: identity, boot: boot, uptime: view.uptime,
++				rows: {
++					cpu: cpuCache && { text: cpuCache.text, at: origin + cpuCache.at },
++					temp: Array.from(temperatures, function(pair) {
++						return [pair[0], { ...pair[1], at: origin + pair[1].at }];
++					}),
++					ppe: lastPPE && { ...lastPPE, at: origin + lastPPE.at,
++						deadline: origin + lastPPE.deadline }
++				}
++			}));
++		} catch (_) {}
++	}
++	function validSavedTime(at) {
++		return Number.isFinite(at) && boot !== null &&
++			at >= boot - 5000 && at <= origin + performance.now();
++	}
++	if (cached.cpu && validSavedTime(cached.cpu.at) &&
++	    /^(?:100|0|[1-9][0-9]?|<1|>99)%$/.test(cached.cpu.text)) {
++		var at = cached.cpu.at - origin;
++		cpuCache = { text: cached.cpu.text, at: at, until: at + 8000, stale: true };
++	}
++	if (Array.isArray(cached.temp) && cached.temp.length <= 32)
++		cached.temp.forEach(function(pair) {
++			if (Array.isArray(pair) && pair.length === 2 &&
++			    typeof pair[0] === 'string' && /^(?:CPU|#wifi|(?:2\.4G|5G|6G|[a-zA-Z][\w.-]{0,14}):)$/.test(pair[0]) &&
++			    pair[1] && typeof pair[1].value === 'string' &&
++			    pair[1].value.length <= 192 && Number.isFinite(pair[1].order) &&
++			    validSavedTime(pair[1].at))
++				temperatures.set(pair[0], { ...pair[1], at: pair[1].at - origin });
++		});
++	if (cached.ppe && validSavedTime(cached.ppe.at) &&
++	    Number.isSafeInteger(cached.ppe.sampled) && cached.ppe.sampled >= 0 &&
++	    Number.isFinite(cached.ppe.deadline) &&
++	    cached.ppe.deadline >= cached.ppe.at && cached.ppe.deadline <= cached.ppe.at + 21000 &&
++	    /^PPE IPv4: \d+ · IPv6: \d+$/.test(cached.ppe.text))
++		lastPPE = { ...cached.ppe, at: cached.ppe.at - origin,
++			deadline: cached.ppe.deadline - origin, stale: true };
 +	var view = live = { identity, uptime, cpu, temp, ppe, refresh, stop };
 +
 +	function visible() {
@@ -120,12 +178,10 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +
 +	function schedule(node, call, timeout, accept, paint) {
 +		var timer, expiry, generation = 0, pending = false, next = 0, retry = true;
-+		function draw(resuming) {
++		function draw() {
 +			clearTimeout(expiry);
 +			var deadline = paint(node);
-+			if (resuming && !Number.isFinite(deadline))
-+				show(node, '');
-+			if (Number.isFinite(deadline))
++			if (!suspended && !stopped && Number.isFinite(deadline))
 +				expiry = setTimeout(draw, Math.max(1, Math.ceil(deadline - performance.now())));
 +		}
 +		function pause() {
@@ -133,7 +189,7 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +			pending = false;
 +			clearTimeout(timer);
 +			clearTimeout(expiry);
-+			node.title = _('Last sample');
++			draw();
 +			next = 0;
 +		}
 +		function run() {
@@ -169,6 +225,7 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +			});
 +		}
 +		node.textContent = _('Sampling…');
++		draw();
 +		slots.push({ run, pause, draw });
 +	}
 +	function refresh() {
@@ -191,7 +248,7 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +		if (!cpu.isConnected) { stop(); return; }
 +		if (!suspended) return;
 +		suspended = false;
-+		slots.forEach(function(slot) { slot.draw(true); });
++		slots.forEach(function(slot) { slot.draw(); });
 +		refresh();
 +	}
 +	function stop() {
@@ -206,28 +263,31 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +		live = null;
 +	}
 +	function show(node, text, stale) {
-+		node.textContent = text || _('Sampling…');
++		if (text) node.textContent = text;
 +		node.title = stale ? _('Last sample') : '';
 +	}
 +	schedule(cpu, callCPUUsage, 2500, function(reply, started) {
 +		var value = reply.cpuusage;
-+		if (reply.state === 'warming') { cpuCache = null; return 350; }
++		if (reply.state === 'warming') { if (cpuCache) cpuCache.stale = true; return 350; }
 +		if (typeof value === 'string' && /^(?:100|0|[1-9][0-9]?|<1|>99)%$/.test(value) &&
 +		    Number.isSafeInteger(reply.age_ms) && reply.age_ms >= 0 &&
-+		    ['fresh', 'cached', 'unavailable'].includes(reply.state))
-+			cpuCache = { text: value, until: started + 8000 - reply.age_ms, stale: reply.state !== 'fresh' };
++		    ['fresh', 'cached', 'unavailable'].includes(reply.state)) {
++			var at = started - reply.age_ms;
++			if (!cpuCache || at >= cpuCache.at)
++				cpuCache = { text: value, at: at, until: at + 8000, stale: reply.state !== 'fresh' };
++		}
 +		else if (cpuCache)
 +			cpuCache.stale = true;
 +	}, function(node) {
-+		if (!cpuCache || cpuCache.until <= performance.now()) {
-+			show(node, cpuCache ? '—' : '');
-+			return;
-+		}
-+		show(node, cpuCache.text, cpuCache.stale);
-+		return cpuCache.until;
++		if (!cpuCache) return;
++		var stale = cpuCache.stale || cpuCache.until <= performance.now() || suspended;
++		show(node, cpuCache.text, stale);
++		if (stale) node.title += ': ' + new Date(origin + cpuCache.at).toLocaleString();
++		persist();
++		return cpuCache.until > performance.now() ? cpuCache.until : undefined;
 +	});
 +
-+	var tempStarted = 0;
++	var tempStarted = performance.now();
 +	function acceptTemperature(reply, started) {
 +		tempStarted = started;
 +		var legacyAge = reply?.age_ms ?? 0;
@@ -279,22 +339,23 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +
 +	function paintTemperature(node) {
 +		var now = performance.now(), next = Infinity, stale = false;
-+		var cpu = '', wifi = [];
++		var cpu = '', wifi = [], oldest = Infinity;
 +		temperatures.forEach(function(entry, key) {
++			oldest = Math.min(oldest, entry.at);
 +			var until = entry.at + 15000;
-+			if (until <= now) {
-+				temperatures.delete(key);
-+				return;
-+			}
-+			next = Math.min(next, until);
-+			if (entry.at < tempStarted) stale = true;
++			if (until > now) next = Math.min(next, until);
++			if (until <= now || entry.at < tempStarted || suspended) stale = true;
 +			if (key === 'CPU') cpu = 'CPU: ' + entry.value;
 +			else wifi.push({ order: entry.order, text: (key[0] === '#' ? '' : key) + entry.value });
 +		});
 +		wifi.sort(function(a, b) { return a.order - b.order; });
 +		var radios = wifi.map(function(w) { return w.text; }).join(' ');
-+		node.textContent = [cpu, radios && 'WiFi: ' + radios].filter(Boolean).join(', ') || '-';
-+		node.title = stale ? _('Last sample') : '';
++		var text = [cpu, radios && 'WiFi: ' + radios].filter(Boolean).join(', ');
++		if (text) {
++			show(node, text, stale);
++			if (stale) node.title += ': ' + new Date(origin + oldest).toLocaleString();
++			persist();
++		}
 +		return next;
 +	}
 +
@@ -304,9 +365,13 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +	schedule(ppe, callAccelerationStatus, 2500, function(s, started) {
 +		var checked = s.checked_uptime;
 +		var validClock = Number.isSafeInteger(checked) && checked >= 0;
-+		var reset = validClock && checked < checkedPPE;
-+		if (reset || s.coverage === 'clock_reset')
++		var reset = validClock && (checked < checkedPPE || (lastPPE && checked < lastPPE.sampled));
++		if (reset || s.coverage === 'clock_reset') {
 +			lastPPE = null;
++			ppe.textContent = _('Sampling…');
++			ppe.title = '';
++			persist();
++		}
 +		if (validClock)
 +			checkedPPE = checked;
 +
@@ -324,24 +389,25 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +			}) && p.capacity > 0 && p.capacity <= 196608 &&
 +			p.ipv4 + p.ipv6 + p.other === p.bound && p.bound <= p.capacity;
 +
-+		if (valid) {
++		if (valid && (!lastPPE || sampled >= lastPPE.sampled)) {
 +			var deadline = started + (21 - age) * 1000;
-+			if (lastPPE && lastPPE.sampled === sampled)
-+				deadline = Math.min(deadline, lastPPE.deadline);
-+			lastPPE = { sampled, deadline, text: 'PPE IPv4: %d · IPv6: %d'.format(p.ipv4, p.ipv6) };
++			if (lastPPE && lastPPE.sampled === sampled) {
++				lastPPE.deadline = Math.min(deadline, lastPPE.deadline);
++			} else {
++				lastPPE = { sampled, at: started - age * 1000, deadline,
++					text: 'PPE IPv4: %d · IPv6: %d'.format(p.ipv4, p.ipv6) };
++			}
 +		} else {
-+			if (s.coverage === 'stale' || (validClock && lastPPE && checked - lastPPE.sampled > 20))
-+				lastPPE = null;
 +			if (lastPPE) lastPPE.stale = true;
 +			if (['no_sample', 'stale', 'clock_reset'].includes(s.coverage)) return 2200;
 +		}
 +	}, function(node) {
-+		if (!lastPPE || lastPPE.deadline <= performance.now()) {
-+			show(node, lastPPE ? '-' : '');
-+			return;
-+		}
-+		show(node, lastPPE.text, lastPPE.stale);
-+		return lastPPE.deadline;
++		if (!lastPPE) return;
++		var stale = lastPPE.stale || lastPPE.deadline <= performance.now() || suspended;
++		show(node, lastPPE.text, stale);
++		if (stale) node.title += ': ' + new Date(origin + lastPPE.at).toLocaleString();
++		persist();
++		return lastPPE.deadline > performance.now() ? lastPPE.deadline : undefined;
 +	});
 +	document.addEventListener('poll-stop', pollStopped);
 +	document.addEventListener('poll-start', pollStarted);
@@ -353,7 +419,7 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 +	return view;
 +}
  
-@@ -72,4 +339,9 @@
+@@ -72,4 +405,9 @@
  	load: function() {
 +		var board = L.resolveDefault(callSystemBoard(), {});
 +		var isR4 = board.then(function(b) { return b.board_name === 'bananapi,bpi-r4'; });
@@ -364,17 +430,17 @@ Subject: [PATCH] status: refresh CPU, temperature and PPE across overview naviga
 -			L.resolveDefault(callSystemBoard(), {}),
 +			board,
  			L.resolveDefault(callSystemInfo(), {}),
-@@ -77,3 +349,3 @@
+@@ -77,3 +415,3 @@
  			L.resolveDefault(callCPUInfo(), {}),
 -			L.resolveDefault(callCPUUsage(), {}),
 +			isR4,
  			L.resolveDefault(callTempInfo(), {}),
-@@ -90,3 +362,3 @@
+@@ -90,3 +428,3 @@
  		    cpuinfo     = data[3],
 -		    cpuusage    = data[4],
 +		    samples     = systemSamples(boardinfo, systeminfo.uptime, data[4]),
  		    tempinfo    = data[5],
-@@ -127,5 +399,8 @@
+@@ -127,5 +465,8 @@
  			) : null,
 -			_('CPU usage (%)'),    cpuusage.cpuusage
 +			_('CPU usage (%)'),    samples.cpu,
