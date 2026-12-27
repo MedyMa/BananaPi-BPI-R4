@@ -1,80 +1,480 @@
-Subject: [PATCH] luci: show cached PPE counts in the system overview
+Subject: [PATCH] status: refresh CPU, temperature and PPE across overview navigation
 
-Keep the original CPU, active frequency, temperature and all other overview
-fields. Display only the requested IPv4 and IPv6 PPE binding counts.
-
---- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-+++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
-@@ -45,6 +45,25 @@
- 	method: 'getTempInfo'
- });
- 
-+var callAccelerationStatus = rpc.declare({
-+	object: 'router.status',
-+	method: 'getAccelerationStatus'
-+});
-+
-+function formatAcceleration(status, uptime) {
-+	if (status.schema !== 1 || status.available !== true ||
-+		!Number.isInteger(status.sampled_uptime) || !Number.isFinite(uptime) ||
-+		status.sampled_uptime > uptime || uptime - status.sampled_uptime > 20)
-+		return 'PPE: ' + _('No recent sample');
-+	var ppe = status.ppe || {};
-+	var counts = [ppe.ipv4, ppe.ipv6, ppe.other, ppe.bound, ppe.capacity];
-+	if (ppe.available === true && ppe.unit === 'bound_table_entries' &&
-+		counts.every(function(n) { return Number.isInteger(n) && n >= 0; }) &&
-+		ppe.ipv4 + ppe.ipv6 + ppe.other === ppe.bound && ppe.bound <= ppe.capacity)
-+		return 'PPE IPv4: %d · IPv6: %d'.format(ppe.ipv4, ppe.ipv6);
-+	return 'PPE: ' + _('Unavailable');
+--- a/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/feeds/luci/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -112,4 +112,60 @@
+ 	}
+ 	return version;
 +}
 +
- return baseclass.extend({
- 	title: _('System'),
++// Reading the Wi-Fi driver synchronously here blocks every rpcd caller.
++// Keep the original display format and run only the fixed, read-only helper.
++let tempBus, tempPending, tempFinished, tempWifiAt, tempWifi;
++function r4Temperature(req) {
++	let ts = clock(true);
++	let now = ts[0] * 1000 + int(ts[1] / 1000000);
++	let cpu = '';
++	for (let zone in glob('/sys/class/thermal/thermal_zone*')) {
++		if (!match(trim(readfile(zone + '/type') || ''), /^cpu[-_]thermal$/))
++			continue;
++		let v = trim(readfile(zone + '/temp') || '');
++		if (match(v, /^-?[0-9]{1,6}$/) && +v >= -50000 && +v <= 150000)
++			cpu = sprintf('CPU: %.1f°C', +v / 1000.0);
++		break;
++	}
++
++	function result(wifi) {
++		return { tempinfo: cpu + (wifi ? (cpu ? ', ' : '') + wifi : '') };
++	}
++
++	// Coalesce callers and date CPU and Wi-Fi independently. A completed
++	// slow radio read remains available to the next normal overview poll.
++	function cached() {
++		let age = tempWifiAt != null ? now - tempWifiAt : -1;
++		if (tempWifi && age >= 0 && age < 15000)
++			return { ...result(tempWifi), age_ms: age, cpu_age_ms: 0, wifi_age_ms: age };
++		return result(null);
++	}
++	if (tempPending || (tempFinished != null && now >= tempFinished && now - tempFinished < 5000))
++		return cached();
++	if (!access('/sbin/tempinfo'))
++		return cached();
++	tempBus = tempBus || connect(null, 6);
++	if (!tempBus)
++		return cached();
++	let task = tempBus.defer('file', 'exec', { command: '/sbin/tempinfo' }, function(rc, reply) {
++		let text = (!rc && reply?.code == 0) ? trim(reply.stdout || '') : '';
++		let m = match(text, /(^|, )(WiFi: [^\r\n]{1,192})$/);
++		let wifi = m ? m[2] : null;
++		let done = clock(true);
++		tempFinished = done[0] * 1000 + int(done[1] / 1000000);
++		tempPending = null;
++		if (wifi) {
++			tempWifiAt = now;
++			tempWifi = wifi;
++		}
++		req.reply(result(wifi));
++	});
++	if (!task) {
++		tempBus = tempPending = null;
++		return cached();
++	}
++	tempPending = task;
++	return task;
+ }
  
-@@ -58,7 +77,8 @@
+@@ -803,5 +859,8 @@
+ 
+ 	getTempInfo: {
+-		call: function() {
++		call: function(req) {
++			if (trim(readfile('/tmp/sysinfo/board_name') || '') == 'bananapi,bpi-r4')
++				return r4Temperature(req);
++
+ 			if (!access('/sbin/tempinfo'))
+ 				return {};
+--- a/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
++++ b/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js
+@@ -63,6 +63,339 @@
+ 
+-var callTempInfo = rpc.declare({
+-	object: 'luci',
+-	method: 'getTempInfo'
+-});
++var queryTemperature = rpc.declare({
++	object: 'luci',
++	method: 'getTempInfo',
++	reject: true,
++	nobatch: true
++});
++
++var callAccelerationStatus = rpc.declare({
++	object: 'router.status',
++	method: 'getAccelerationStatus',
++	nobatch: true
++});
++
++
++// LuCI replaces the whole table on a successful poll. The three optional
++// RPCs have independent lifetimes and can finish between table renders.
++var live;
++function systemSamples(board, uptime, r4) {
++	var identity = JSON.stringify([board.board_name, board.hostname, board.release?.revision]);
++	if (live && (!board.board_name || !Number.isSafeInteger(uptime))) return live;
++	if (live && (live.identity !== identity || uptime < live.uptime))
++		live.stop();
++	if (live) {
++		live.uptime = uptime;
++		live.refresh();
++		return live;
++	}
++
++	var cpu = E('span'), temp = E('span');
++	var ppe = E('span', { style: 'display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis' });
++	var temperatures = new Map(), checkedPPE, lastPPE, cpuCache;
++	var slots = [], stopped = false, suspended = false, paused = false;
++	// Keep the last measured values across a full refresh in this tab only.
++	// Board identity and boot epoch prevent reusing another router/boot's values.
++	var key = 'luci-r4-overview-samples-v1', origin = performance.timeOrigin;
++	var boot = board.board_name && board.hostname && Number.isSafeInteger(uptime) && uptime >= 0 ?
++		origin + performance.now() - uptime * 1000 : null;
++	var cached = {};
++	try {
++		var saved = JSON.parse(sessionStorage.getItem(key) || 'null');
++		if (boot !== null && saved && saved.identity === identity &&
++		    Number.isFinite(saved.boot) && Math.abs(saved.boot - boot) < 5000 &&
++		    Number.isSafeInteger(saved.uptime) && uptime >= saved.uptime &&
++		    saved.rows && typeof saved.rows === 'object')
++			cached = saved.rows;
++	} catch (_) {}
++	// Persist typed measurements, rather than rendered placeholders. A full
++	// reload can merge fresh per-radio values with the retained radio samples.
++	function persist() {
++		if (boot === null || stopped) return;
++		try {
++			sessionStorage.setItem(key, JSON.stringify({
++				identity: identity, boot: boot, uptime: view.uptime,
++				rows: {
++					cpu: cpuCache && { text: cpuCache.text, at: origin + cpuCache.at },
++					temp: Array.from(temperatures, function(pair) {
++						return [pair[0], { ...pair[1], at: origin + pair[1].at }];
++					}),
++					ppe: lastPPE && { ...lastPPE, at: origin + lastPPE.at,
++						deadline: origin + lastPPE.deadline }
++				}
++			}));
++		} catch (_) {}
++	}
++	function validSavedTime(at) {
++		return Number.isFinite(at) && boot !== null &&
++			at >= boot - 5000 && at <= origin + performance.now();
++	}
++	if (cached.cpu && validSavedTime(cached.cpu.at) &&
++	    /^(?:100|0|[1-9][0-9]?|<1|>99)%$/.test(cached.cpu.text)) {
++		var at = cached.cpu.at - origin;
++		cpuCache = { text: cached.cpu.text, at: at, until: at + 8000, stale: true };
++	}
++	if (Array.isArray(cached.temp) && cached.temp.length <= 32)
++		cached.temp.forEach(function(pair) {
++			if (Array.isArray(pair) && pair.length === 2 &&
++			    typeof pair[0] === 'string' && /^(?:CPU|#wifi|(?:2\.4G|5G|6G|[a-zA-Z][\w.-]{0,14}):)$/.test(pair[0]) &&
++			    pair[1] && typeof pair[1].value === 'string' &&
++			    pair[1].value.length <= 192 && Number.isFinite(pair[1].order) &&
++			    validSavedTime(pair[1].at))
++				temperatures.set(pair[0], { ...pair[1], at: pair[1].at - origin });
++		});
++	if (cached.ppe && validSavedTime(cached.ppe.at) &&
++	    Number.isSafeInteger(cached.ppe.sampled) && cached.ppe.sampled >= 0 &&
++	    Number.isFinite(cached.ppe.deadline) &&
++	    cached.ppe.deadline >= cached.ppe.at && cached.ppe.deadline <= cached.ppe.at + 21000 &&
++	    /^PPE IPv4: \d+ · IPv6: \d+$/.test(cached.ppe.text))
++		lastPPE = { ...cached.ppe, at: cached.ppe.at - origin,
++			deadline: cached.ppe.deadline - origin, stale: true };
++	var view = live = { identity, uptime, cpu, temp, ppe, refresh, stop };
++
++	function visible() {
++		return !stopped && !suspended && !document.hidden && cpu.isConnected;
++	}
++
++	function schedule(node, call, timeout, accept, paint) {
++		var timer, expiry, generation = 0, pending = false, next = 0, retry = true;
++		function draw() {
++			clearTimeout(expiry);
++			var deadline = paint(node);
++			if (!suspended && !stopped && Number.isFinite(deadline))
++				expiry = setTimeout(draw, Math.max(1, Math.ceil(deadline - performance.now())));
++		}
++		function pause() {
++			generation++;
++			pending = false;
++			clearTimeout(timer);
++			clearTimeout(expiry);
++			draw();
++			next = 0;
++		}
++		function run() {
++			if (stopped || suspended || document.hidden || pending || performance.now() < next) return;
++			clearTimeout(timer);
++			var seq = ++generation, started = performance.now(), limit;
++			pending = true;
++			Promise.race([
++				Promise.resolve().then(function() { return call(); }).catch(function() { return null; }),
++				new Promise(function(resolve) { limit = setTimeout(resolve, timeout, null); })
++			]).then(function(reply) {
++				clearTimeout(limit);
++				if (seq !== generation) return;
++				pending = false;
++				var delay = accept(reply || {}, started);
++				draw();
++				// Retry one cold read, then fall back to the normal cadence.
++				var wait = delay && retry ? delay : 5000;
++				retry = !delay || !retry;
++				next = performance.now() + wait;
++				timer = setTimeout(function tick() {
++					if (!cpu.isConnected) { stop(); return; }
++					if (!cpu.getClientRects().length) {
++						timer = setTimeout(tick, 5000);
++						return;
++					}
++					if (visible()) {
++						if (next > performance.now())
++							timer = setTimeout(tick, Math.ceil(next - performance.now()));
++						else run();
++					}
++				}, wait);
++			});
++		}
++		node.textContent = _('Sampling…');
++		draw();
++		slots.push({ run, pause, draw });
++	}
++	function refresh() {
++		slots.forEach(function(slot) { slot.run(); });
++	}
++	function pause() {
++		suspended = true;
++		slots.forEach(function(slot) { slot.pause(); });
++	}
++	function pollStopped() {
++		paused = true;
++		pause();
++	}
++	function pollStarted() {
++		paused = false;
++		if (suspended) resume();
++	}
++	function resume() {
++		if (document.hidden || paused) { pause(); return; }
++		if (!cpu.isConnected) { stop(); return; }
++		if (!suspended) return;
++		suspended = false;
++		slots.forEach(function(slot) { slot.draw(); });
++		refresh();
++	}
++	function stop() {
++		if (stopped) return;
++		stopped = true;
++		pause();
++		document.removeEventListener('poll-stop', pollStopped);
++		document.removeEventListener('poll-start', pollStarted);
++		document.removeEventListener('visibilitychange', resume);
++		window.removeEventListener('pagehide', pause);
++		window.removeEventListener('pageshow', resume);
++		live = null;
++	}
++	function show(node, text, stale) {
++		if (text) node.textContent = text;
++		node.title = stale ? _('Last sample') : '';
++	}
++	schedule(cpu, callCPUUsage, 2500, function(reply, started) {
++		var value = reply.cpuusage;
++		if (reply.state === 'warming') { if (cpuCache) cpuCache.stale = true; return 350; }
++		if (typeof value === 'string' && /^(?:100|0|[1-9][0-9]?|<1|>99)%$/.test(value) &&
++		    Number.isSafeInteger(reply.age_ms) && reply.age_ms >= 0 &&
++		    ['fresh', 'cached', 'unavailable'].includes(reply.state)) {
++			var at = started - reply.age_ms;
++			if (!cpuCache || at >= cpuCache.at)
++				cpuCache = { text: value, at: at, until: at + 8000, stale: reply.state !== 'fresh' };
++		}
++		else if (cpuCache)
++			cpuCache.stale = true;
++	}, function(node) {
++		if (!cpuCache) return;
++		var stale = cpuCache.stale || cpuCache.until <= performance.now() || suspended;
++		show(node, cpuCache.text, stale);
++		if (stale) node.title += ': ' + new Date(origin + cpuCache.at).toLocaleString();
++		persist();
++		return cpuCache.until > performance.now() ? cpuCache.until : undefined;
++	});
++
++	var tempStarted = performance.now();
++	function acceptTemperature(reply, started) {
++		tempStarted = started;
++		var legacyAge = reply?.age_ms ?? 0;
++		var cpuAge = reply?.cpu_age_ms ?? legacyAge;
++		var wifiAge = reply?.wifi_age_ms ?? legacyAge;
++		var text = typeof reply?.tempinfo === 'string' ? reply.tempinfo.trim() : '';
++		function validAge(age) {
++			return Number.isSafeInteger(age) && age >= 0 && age < 15000;
++		}
++		function validValue(value) {
++			return /^-?\d{1,3}(?:\.\d{1,2})?°C$/.test(value) &&
++			    parseFloat(value) >= -50 && parseFloat(value) <= 150;
++		}
++		function save(key, value, order, at) {
++			if (!temperatures.has(key) || at >= temperatures.get(key).at)
++				temperatures.set(key, { value: value, at: at, order: order });
++		}
++		if (!text || text.length > 256) return;
++		var parts = text.split(/,\s*/);
++		if (parts[0].startsWith('CPU: ')) {
++			var cpu = parts.shift().slice(5).trim();
++			if (validAge(cpuAge) && validValue(cpu))
++				save('CPU', cpu, 0, started - cpuAge);
++		}
++		if (!parts[0]?.startsWith('WiFi: ') || !validAge(wifiAge)) return;
++		var radios = [], labels = new Set(), grouped = false;
++		parts[0].slice(6).trim().split(/\s+/).forEach(function(word, i) {
++			var pair = /^((?:2\.4G|5G|6G|[a-zA-Z][\w.-]{0,14}):)?(.+)$/.exec(word);
++			if (!pair || !validValue(pair[2])) return;
++			if (!pair[1] || labels.has(pair[1])) grouped = true;
++			labels.add(pair[1]);
++			radios.push({ label: pair[1], value: pair[2], order: parseFloat(pair[1]) || (10 + i) });
++		});
++		if (!radios.length) return;
++		var at = started - wifiAge;
++		if (grouped || temperatures.has('#wifi')) {
++			// Anonymous or duplicate labels have no stable identity. Replace
++			// their whole snapshot rather than merging positions across polls.
++			for (var [key, entry] of temperatures)
++				if (key !== 'CPU' && entry.at > at) return;
++			for (var key of temperatures.keys())
++				if (key !== 'CPU') temperatures.delete(key);
++		}
++		if (grouped)
++			save('#wifi', radios.map(function(r) { return (r.label || '') + r.value; }).join(' '), 10, at);
++		else
++			radios.forEach(function(r) { save(r.label, r.value, r.order, at); });
++	}
++
++	function paintTemperature(node) {
++		var now = performance.now(), next = Infinity, stale = false;
++		var cpu = '', wifi = [], oldest = Infinity;
++		temperatures.forEach(function(entry, key) {
++			oldest = Math.min(oldest, entry.at);
++			var until = entry.at + 15000;
++			if (until > now) next = Math.min(next, until);
++			if (until <= now || entry.at < tempStarted || suspended) stale = true;
++			if (key === 'CPU') cpu = 'CPU: ' + entry.value;
++			else wifi.push({ order: entry.order, text: (key[0] === '#' ? '' : key) + entry.value });
++		});
++		wifi.sort(function(a, b) { return a.order - b.order; });
++		var radios = wifi.map(function(w) { return w.text; }).join(' ');
++		var text = [cpu, radios && 'WiFi: ' + radios].filter(Boolean).join(', ');
++		if (text) {
++			show(node, text, stale);
++			if (stale) node.title += ': ' + new Date(origin + oldest).toLocaleString();
++			persist();
++		}
++		return next;
++	}
++
++	if (r4)
++		schedule(temp, queryTemperature, 6500, acceptTemperature, paintTemperature);
++
++	schedule(ppe, callAccelerationStatus, 2500, function(s, started) {
++		var checked = s.checked_uptime;
++		var validClock = Number.isSafeInteger(checked) && checked >= 0;
++		var reset = validClock && (checked < checkedPPE || (lastPPE && checked < lastPPE.sampled));
++		if (reset || s.coverage === 'clock_reset') {
++			lastPPE = null;
++			ppe.textContent = _('Sampling…');
++			ppe.title = '';
++			persist();
++		}
++		if (validClock)
++			checkedPPE = checked;
++
++		// The RPC validates the snapshot after reading it. Legacy backends
++		// also enforce the TTL, but do not report the validation time.
++		var sampled = s.sampled_uptime;
++		var age = validClock ? checked - sampled : 0;
++		var p = s.ppe || {};
++		var valid = s.schema === 1 && s.available === true &&
++			Number.isSafeInteger(sampled) && sampled >= 0 &&
++			(checked === undefined || validClock) && age >= 0 && age <= 20 &&
++			p.available === true && p.unit === 'bound_table_entries' &&
++			[p.ipv4, p.ipv6, p.other, p.bound, p.capacity].every(function(n) {
++				return Number.isSafeInteger(n) && n >= 0;
++			}) && p.capacity > 0 && p.capacity <= 196608 &&
++			p.ipv4 + p.ipv6 + p.other === p.bound && p.bound <= p.capacity;
++
++		if (valid && (!lastPPE || sampled >= lastPPE.sampled)) {
++			var deadline = started + (21 - age) * 1000;
++			if (lastPPE && lastPPE.sampled === sampled) {
++				lastPPE.deadline = Math.min(deadline, lastPPE.deadline);
++			} else {
++				lastPPE = { sampled, at: started - age * 1000, deadline,
++					text: 'PPE IPv4: %d · IPv6: %d'.format(p.ipv4, p.ipv6) };
++			}
++		} else {
++			if (lastPPE) lastPPE.stale = true;
++			if (['no_sample', 'stale', 'clock_reset'].includes(s.coverage)) return 2200;
++		}
++	}, function(node) {
++		if (!lastPPE) return;
++		var stale = lastPPE.stale || lastPPE.deadline <= performance.now() || suspended;
++		show(node, lastPPE.text, stale);
++		if (stale) node.title += ': ' + new Date(origin + lastPPE.at).toLocaleString();
++		persist();
++		return lastPPE.deadline > performance.now() ? lastPPE.deadline : undefined;
++	});
++	document.addEventListener('poll-stop', pollStopped);
++	document.addEventListener('poll-start', pollStarted);
++	document.addEventListener('visibilitychange', resume);
++	window.addEventListener('pagehide', pause);
++	window.addEventListener('pageshow', resume);
++	if (document.hidden) pause();
++	else refresh();
++	return view;
++}
+ 
+@@ -72,4 +405,9 @@
+ 	load: function() {
++		var board = L.resolveDefault(callSystemBoard(), {});
++		var isR4 = board.then(function(b) { return b.board_name === 'bananapi,bpi-r4'; });
++		var callTempInfo = function() {
++			return isR4.then(function(r4) { return r4 ? {} : queryTemperature(); });
++		};
+ 		return Promise.all([
+-			L.resolveDefault(callSystemBoard(), {}),
++			board,
+ 			L.resolveDefault(callSystemInfo(), {}),
+@@ -77,3 +415,3 @@
+ 			L.resolveDefault(callCPUInfo(), {}),
+-			L.resolveDefault(callCPUUsage(), {}),
++			isR4,
  			L.resolveDefault(callTempInfo(), {}),
- 			L.resolveDefault(callLuciVersion(), { revision: _('unknown version'), branch: 'LuCI' }),
- 			L.resolveDefault(callGetUnixtime(), 0),
--			uci.load('system')
-+			uci.load('system'),
-+			L.resolveDefault(callAccelerationStatus(), {})
- 		]);
- 	},
- 
-@@ -104,7 +124,8 @@
- 				systeminfo.load[1] / 65535.0,
- 				systeminfo.load[2] / 65535.0
+@@ -90,3 +428,3 @@
+ 		    cpuinfo     = data[3],
+-		    cpuusage    = data[4],
++		    samples     = systemSamples(boardinfo, systeminfo.uptime, data[4]),
+ 		    tempinfo    = data[5],
+@@ -127,5 +465,8 @@
  			) : null,
 -			_('CPU usage (%)'),    cpuusage.cpuusage
-+			_('CPU usage (%)'),    cpuusage.cpuusage,
-+			_('Hardware acceleration engines'), formatAcceleration(data[9], systeminfo.uptime)
++			_('CPU usage (%)'),    samples.cpu,
++			_('Hardware acceleration engines'), samples.ppe
  		];
  
++		if (data[4])
++			tempinfo = { tempinfo: samples.temp };
  		if (tempinfo.tempinfo) {
 --- a/feeds/luci/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
 +++ b/feeds/luci/modules/luci-mod-status/root/usr/share/rpcd/acl.d/luci-mod-status-index.json
-@@ -11,7 +11,8 @@
- 			"ubus": {
- 				"luci": [ "getVersion", "getUnixtime", "getOdhcp6cStats", "getBuiltinEthernetPorts" ],
+@@ -13,3 +13,4 @@
  				"file": [ "list", "read" ],
 -				"system": [ "board", "info" ]
 +				"system": [ "board", "info" ],
 +				"router.status": [ "getAccelerationStatus" ]
  			}
- 		},
- 		"write": {
 --- a/feeds/luci/modules/luci-base/po/zh_Hans/base.po
 +++ b/feeds/luci/modules/luci-base/po/zh_Hans/base.po
-@@ -14840,3 +14840,12 @@
- 
+@@ -14938,2 +14938,17 @@
  msgid "Temperature"
  msgstr "温度"
 +
 +msgid "Hardware acceleration engines"
 +msgstr "硬件加速引擎"
 +
-+msgid "No recent sample"
-+msgstr "暂无有效采样"
++msgid "Sampling…"
++msgstr "正在采样…"
++
++msgid "Last sample"
++msgstr "上次采样"
++
++msgid "Sample expired"
++msgstr "采样过期"
 +
 +msgid "Unavailable"
 +msgstr "不可用"
