@@ -46,6 +46,10 @@ jobs:
         set -euo pipefail
 
         export DEBIAN_FRONTEND=noninteractive
+        ms_apt=/etc/apt/sources.list.d/microsoft-prod.list
+        if [ -f "$ms_apt" ]; then
+          sudo sed -Ei '\|^[[:blank:]]*deb(-src)?[[:blank:]]+(\[[^]]*\][[:blank:]]+)?https://packages\.microsoft\.com/ubuntu/26\.04/prod/?[[:blank:]]|d' "$ms_apt"
+        fi
         sudo -E apt-get -qq update
         sudo -E apt-get -y -qq install --no-install-recommends \
             build-essential clang bison flex gawk gcc-multilib gettext git \
