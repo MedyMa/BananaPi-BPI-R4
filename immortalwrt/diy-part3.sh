@@ -40,11 +40,13 @@ rm -rf feeds/packages/net/adguardhome
 rm -rf feeds/packages/net/samba4
 rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls}
 
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" || exit 1
 mkdir -p package/community
 pushd package/community
 git clone --depth=1 -b dev https://github.com/fw876/helloworld
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall.git
+bash "$script_dir/vlan-bridge-passwall.sh" || exit 1
 git clone --depth=1 https://github.com/nikkinikki-org/OpenWrt-nikki
 [ -f helloworld/mihomo/Makefile ] || exit 1
 rm -rf OpenWrt-nikki/mihomo-alpha OpenWrt-nikki/mihomo-meta
@@ -56,15 +58,28 @@ merge_package https://github.com/kenzok8/jell jell/adguardhome
 merge_package "-b master https://github.com/immortalwrt/packages" packages/net/samba4 ../../feeds/packages/net
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/ddnsto
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/luci-app-ddnsto
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-fan
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-adguardhome
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-modemband
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-sfp-status
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-turboacc-mtk
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-traffic
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-unifi
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-hqos-mtk
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/rpcd-mod-router-status
+git clone --depth=1 --single-branch --branch main https://github.com/MedyMa/luci-app.git luci-app || exit 1
+if [[ -n "${LUCI_REVISION:-}" ]]; then
+    [[ "$LUCI_REVISION" =~ ^[0-9a-f]{40}$ ]] || exit 1
+    git -C luci-app fetch --depth=1 origin "$LUCI_REVISION" || exit 1
+    git -C luci-app checkout --detach "$LUCI_REVISION" || exit 1
+fi
+_luci_sha=$(git -C luci-app rev-parse --verify 'HEAD^{commit}') || exit 1
+[[ "$_luci_sha" =~ ^[0-9a-f]{40}$ && ( -z "${LUCI_REVISION:-}" || "$_luci_sha" == "$LUCI_REVISION" ) ]] || exit 1
+printf 'MedyMa LuCI source: %s\n' "$_luci_sha"
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+    printf 'MEDYMA_LUCI_SHA=%s\n' "$_luci_sha" >> "$GITHUB_ENV" || exit 1
+fi
+mkdir -p package/openwrt-packages
+for package in luci-app-fan luci-app-adguardhome luci-app-modemband luci-app-sfp-status \
+    luci-app-turboacc-mtk luci-app-traffic luci-app-unifi luci-app-hqos-mtk rpcd-mod-router-status; do
+    [ -f "luci-app/Luci-app/$package/Makefile" ] || {
+        echo "MedyMa package missing: $package" >&2
+        exit 1
+    }
+    mv "luci-app/Luci-app/$package" package/openwrt-packages/ || exit 1
+done
+rm -rf luci-app
 if [ ! -f package/openwrt-packages/rpcd-mod-router-status/Makefile ] || \
    [ ! -f package/openwrt-packages/rpcd-mod-router-status/root/etc/init.d/router-status ]; then
     echo "Independent router status package was not fetched" >&2
@@ -72,8 +87,16 @@ if [ ! -f package/openwrt-packages/rpcd-mod-router-status/Makefile ] || \
 fi
 popd
 
+overview_patch="$GITHUB_WORKSPACE/patches/feeds/luci/1032-argon-overview-poll-layout.patch"
+if ! git apply --reverse --check "$overview_patch" >/dev/null 2>&1; then
+    git apply "$overview_patch" || exit 1
+fi
+# Refresh Argon's module cache key after patching its overview script.
+sh "$GITHUB_WORKSPACE/scripts/build-argon-styles.sh" package/community/luci-theme-argon || exit 1
+
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
+sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-gn.sh" || exit 1
 
 rm -rf feeds/packages/lang/golang
 git clone https://github.com/sbwml/packages_lang_golang -b 27.x feeds/packages/lang/golang
@@ -140,19 +163,15 @@ for recipe in package/{utils/busybox,network/services/dropbear,libs/libpcap,netw
     patch_makefile_dep "$recipe" '+USE_GLIBC:libcrypt-compat' '' || exit 1
 done
 
-patch_makefile_dep \
-    package/emortal/autocore/Makefile \
-    '+(TARGET_mediatek||TARGET_mvebu):mhz' \
-    '+(TARGET_mediatek||TARGET_mvebu):mhz \
-    +TARGET_mediatek:wireless-tools \
-    +TARGET_mediatek:coreutils-timeout'
-
-[ -f "$GITHUB_WORKSPACE/scripts/cpuinfo" ] && \
-	install -m 0755 "$GITHUB_WORKSPACE/scripts/cpuinfo" package/emortal/autocore/files/generic/cpuinfo
+# Use the R4 package's own helper and dependencies. An overlay would
+# silently discard subsequent CPU reporting fixes in the firmware tree.
+grep -qF 'policy0/cpuinfo_cur_freq' package/emortal/autocore/files/generic/cpuinfo &&
+grep -qF '+TARGET_mediatek:coreutils-timeout' package/emortal/autocore/Makefile || exit 1
 
 [ -f "$GITHUB_WORKSPACE/scripts/tempinfo" ] && \
 	install -m 0755 "$GITHUB_WORKSPACE/scripts/tempinfo" package/emortal/autocore/files/arm/tempinfo
 
+sh "$GITHUB_WORKSPACE/scripts/fix-mosquitto-source.sh" || exit 1
 ./scripts/feeds install -a
 
 sed -i 's/ERROR_MESSAGE,WARNING: Applying padding in/MESSAGE,WARNING: Applying padding in/' package/Makefile

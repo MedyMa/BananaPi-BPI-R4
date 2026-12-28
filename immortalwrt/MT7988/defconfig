@@ -6,6 +6,7 @@ CONFIG_DEFAULT_TARGET_OPTIMIZATION="-Os -pipe -march=armv8-a+crypto+crc -mtune=c
 CONFIG_CPU_TYPE="generic+cortex-a73"
 CONFIG_TARGET_OPTIMIZATION="-Os -pipe -march=armv8-a+crypto+crc -mtune=cortex-a73"
 CONFIG_PACKAGE_kmod-mediatek_hnat=y
+CONFIG_KERNEL_NF_HNAT_CT_SOURCES=y
 CONFIG_DEVEL=y
 CONFIG_CCACHE=y
 CONFIG_TOOLCHAINOPTS=y
@@ -39,6 +40,7 @@ CONFIG_PACKAGE_mtk-smp=y
 CONFIG_PACKAGE_mtwifi-cfg=y
 CONFIG_PACKAGE_mtwifi-dot1x=y
 CONFIG_PACKAGE_be14-ucg=y
+CONFIG_PACKAGE_vlan-bridge=y
 CONFIG_PACKAGE_wifi-scripts=y
 CONFIG_PACKAGE_regs=y
 CONFIG_PACKAGE_switch=y
@@ -378,10 +380,19 @@ CONFIG_PACKAGE_luci-app-filemanager=y
 CONFIG_PACKAGE_luci-app-firewall=y
 CONFIG_PACKAGE_luci-app-modemband=y
 CONFIG_PACKAGE_luci-app-mtwifi-cfg=y
+CONFIG_PACKAGE_luci-i18n-mtwifi-cfg-zh-cn=y
+CONFIG_PACKAGE_luci-lib-uqr=y
+CONFIG_PACKAGE_luci-mod-network=y
+CONFIG_PACKAGE_rpcd-mod-iwinfo=y
 CONFIG_PACKAGE_luci-app-nlbwmon=y
 CONFIG_PACKAGE_luci-app-samba4=y
 CONFIG_PACKAGE_luci-app-sqm=y
 CONFIG_PACKAGE_luci-app-traffic=y
+CONFIG_PACKAGE_luci-app-dpdk=y
+CONFIG_PACKAGE_luci-app-eip197=y
+CONFIG_PACKAGE_kmod-tls=y
+CONFIG_CRYPTO_MTK_DDK_LOOKASIDE=y
+CONFIG_PACKAGE_dpdk=y
 CONFIG_PACKAGE_luci-app-unifi=y
 CONFIG_PACKAGE_luci-i18n-unifi-zh-cn=y
 CONFIG_PACKAGE_rpcd-mod-router-status=y
@@ -483,6 +494,8 @@ CONFIG_SAMBA4_SERVER_VFS=y
 CONFIG_SAMBA4_SERVER_WSDD2=y
 
 CONFIG_PACKAGE_kmod-npu=y
+CONFIG_PACKAGE_kmod-pce=y
+CONFIG_PACKAGE_kmod-pce-autoload=y
 CONFIG_PACKAGE_kmod-npu-nf_hnat=y
 CONFIG_PACKAGE_kmod-npu-autoload=y
 CONFIG_PACKAGE_kmod-npu-nf_hnat-autoload=y
@@ -493,6 +506,7 @@ CONFIG_MTK_NPU_24_10_TUNNEL_BACKEND=y
 # CONFIG_MTK_NPU_24_10_FLOW_BACKEND is not set
 # CONFIG_MTK_NPU_24_10_DPDK_BACKEND is not set
 CONFIG_MTK_NPU_REBB_SUPPORT=y
+CONFIG_MTK_NPU_MIRROR_BUNDLE=y
 CONFIG_MTK_NPU_SUPPORT=y
 CONFIG_MTK_NPU=y
 CONFIG_MTK_NPU_HNAT=y

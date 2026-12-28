@@ -89,6 +89,7 @@ CONFIG_PACKAGE_kmod-nls-cp950=y
 CONFIG_PACKAGE_kmod-nls-utf8=y
 CONFIG_PACKAGE_kmod-nft-offload=y
 CONFIG_PACKAGE_kmod-mediatek_hnat=y
+CONFIG_KERNEL_NF_HNAT_CT_SOURCES=y
 CONFIG_PACKAGE_kmod-ipt-nat=y
 
 CONFIG_PACKAGE_parted=y
@@ -217,6 +218,11 @@ CONFIG_PACKAGE_luci-app-nlbwmon=y
 CONFIG_PACKAGE_luci-app-samba4=y
 CONFIG_PACKAGE_luci-app-sqm=y
 CONFIG_PACKAGE_luci-app-traffic=y
+CONFIG_PACKAGE_luci-app-dpdk=y
+CONFIG_PACKAGE_luci-app-eip197=y
+CONFIG_PACKAGE_kmod-tls=y
+CONFIG_CRYPTO_MTK_DDK_LOOKASIDE=y
+CONFIG_PACKAGE_dpdk=y
 CONFIG_PACKAGE_rpcd-mod-router-status=y
 CONFIG_PACKAGE_luci-app-turboacc-mtk=y
 CONFIG_PACKAGE_luci-app-ttyd=y
@@ -490,11 +496,14 @@ CONFIG_second_card=y
 CONFIG_second_card_name="MT7990"
 # CONFIG_third_card is not set
 CONFIG_PACKAGE_mtwifi-cfg=y
+CONFIG_PACKAGE_mtwifi-dot1x=y
 CONFIG_PACKAGE_be14-ucg=y
+CONFIG_PACKAGE_vlan-bridge=y
 CONFIG_PACKAGE_luci-app-unifi=y
 CONFIG_PACKAGE_luci-i18n-unifi-zh-cn=y
 CONFIG_PACKAGE_luci-app-mtwifi-cfg=y
 CONFIG_PACKAGE_luci-i18n-mtwifi-cfg-zh-cn=y
+CONFIG_PACKAGE_luci-lib-uqr=y
 CONFIG_PACKAGE_wifi-scripts=y
 # CONFIG_PACKAGE_mtwifi-scripts is not set
 # CONFIG_WIFI_SCRIPTS_UCODE is not set
@@ -514,6 +523,7 @@ CONFIG_PACKAGE_luci-app-mtk=y
 # CONFIG_PACKAGE_kmod-en_npu is not set
 CONFIG_PACKAGE_kmod-pce=y
 CONFIG_PACKAGE_kmod-npu=y
+CONFIG_PACKAGE_mtk-tops-accounting=y
 CONFIG_PACKAGE_kmod-npu-autoload=y
 CONFIG_PACKAGE_kmod-npu-nf_hnat=y
 CONFIG_PACKAGE_kmod-npu-nf_hnat-autoload=y
@@ -521,6 +531,7 @@ CONFIG_PACKAGE_npu-rebb-fw=y
 CONFIG_MTK_NPU=y
 CONFIG_MTK_NPU_SUPPORT=y
 CONFIG_MTK_NPU_REBB_SUPPORT=y
+CONFIG_MTK_NPU_MIRROR_BUNDLE=y
 CONFIG_MTK_NPU_HNAT=y
 CONFIG_MTK_NPU_MEM_TEST=y
 CONFIG_MTK_NPU_THERMAL=y
