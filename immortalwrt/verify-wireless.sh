@@ -30,6 +30,9 @@ grep -Fq 'def radio_policy(' "$root/usr/lib/be14-ucg/native_collect.py" || fail 
 grep -Fq -- '--radio-policy' "$root/usr/bin/be14-ucg-status" || fail "missing AP policy command"
 [[ -s "$root/usr/lib/be14-ucg/afc_review.py" ]] || fail "missing offline AFC reader"
 
+[[ -s "$root/usr/lib/be14-ucg/afc_online.py" && -x "$root/etc/init.d/be14-afc" ]] || fail "missing AFC inquiry service"
+[[ ! -e "$root/etc/be14-afc.json" ]] || fail "AFC provisioning must not be baked into firmware"
+
 for item in S18be14-ucg-schedule S19mtwifi-mlo-recover S94dpdk-policy S95be14-ucg S96vlan-bridge; do
     link="$root/etc/rc.d/$item"
     [[ -L "$link" && -x "$link" && $(readlink "$link") == "../init.d/${item:3}" ]] ||
