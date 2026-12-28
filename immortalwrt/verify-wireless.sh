@@ -26,6 +26,10 @@ grep -Fq 'apply_mlo_policy' "$root/sbin/mtwifi_cfg" || fail "missing MLO profile
 grep -Fq 'eht_t2lm' "$root/lib/netifd/wireless/mtwifi.sh" || fail "missing netifd MLO options"
 grep -Fq 'def link_details(' "$root/usr/lib/be14-ucg/native_collect.py" || fail "missing link detail binding"
 
+grep -Fq 'def radio_policy(' "$root/usr/lib/be14-ucg/native_collect.py" || fail "missing AP policy binding"
+grep -Fq -- '--radio-policy' "$root/usr/bin/be14-ucg-status" || fail "missing AP policy command"
+[[ -s "$root/usr/lib/be14-ucg/afc_review.py" ]] || fail "missing offline AFC reader"
+
 for item in S18be14-ucg-schedule S19mtwifi-mlo-recover S94dpdk-policy S95be14-ucg S96vlan-bridge; do
     link="$root/etc/rc.d/$item"
     [[ -L "$link" && -x "$link" && $(readlink "$link") == "../init.d/${item:3}" ]] ||
