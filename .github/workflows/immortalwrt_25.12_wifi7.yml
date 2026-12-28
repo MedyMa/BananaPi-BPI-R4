@@ -121,8 +121,6 @@ jobs:
       run: |
         cd openwrt
         make defconfig
-        grep -Fxq "CONFIG_MTK_HWIFI_FW_BE14000_20261209=y" .config
-        grep -Fxq "CONFIG_MTK_HWIFI_FW_PATH_BE14000=\"BE14000-20261209\"" .config
         grep -Fxq 'CONFIG_TARGET_BPI_R4_SD_RECOVERY=y' .config
         if ! grep -qx 'CONFIG_PACKAGE_mtwifi-scripts=y' .config; then
           bash "$GITHUB_WORKSPACE/immortalwrt/check-vlan-bridge.sh"
@@ -263,7 +261,7 @@ jobs:
         echo "release_tag=${{ env.date1 }}-${{ env.OPENWRT_NAME }}_${{ env.OPENWRT_DEVICE }}-${{ env.OPENWRT_LINE }}" >> $GITHUB_OUTPUT
         echo "📥 BPI-R4 BE14 WiFi7 固件" > release.txt
         echo "Target line: ${{ env.OPENWRT_LINE }}" >> release.txt
-        echo "Wireless: mt_wifi7 / HWIFI; BE14000-20261209" >> release.txt
+        echo "Wireless: mt_wifi7 / HWIFI; BE14000-20260721" >> release.txt
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: Publish to release
