@@ -45,7 +45,7 @@ if selected luci-app-traffic; then
 fi
 if selected be14-ucg; then
     native usr/lib/be14-ucg/be14_collect.so
-    exports_required usr/lib/be14-ucg/be14_collect.so be14_{peers,survey,signals,counters,devices,device_table,free_devices,system,loadavg,sensors,free_sensors,nl80211,airtime,activity_batch,radio_totals}
+    exports_required usr/lib/be14-ucg/be14_collect.so be14_{peers,survey,signals,counters,devices,device_table,free_devices,system,loadavg,sensors,free_sensors,nl80211,airtime,activity_batch,radio_totals,link_details}
     [[ -s "$root/usr/lib/be14-ucg/native_collect.py" ]] || fail "missing UniFi native bindings"
 fi
 if selected mtk-rate-history; then
