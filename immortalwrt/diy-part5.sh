@@ -65,13 +65,8 @@ if [ -f "$_autocore_makefile" ] && [ -f package/emortal/autocore/files/tempinfo 
     done
 fi
 
-_mosq_recipe=feeds/packages/net/mosquitto/Makefile
-if [ -f "$_mosq_recipe" ] &&
-    grep -qxF 'PKG_VERSION:=2.0.23' "$_mosq_recipe" &&
-    grep -qxF 'PKG_HASH:=47d66fc98d9f8714bdc700dfe690dbe80c9fbe93c00a21b04dc61d00e1667b34' "$_mosq_recipe"; then
-    sed -i \
-        -e 's/^PKG_HASH:=47d66fc98d9f8714bdc700dfe690dbe80c9fbe93c00a21b04dc61d00e1667b34$/PKG_HASH:=dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660/' \
-        -e 's/^PKG_RELEASE:=1$/PKG_RELEASE:=2/' "$_mosq_recipe" || exit 1
+if [ -f feeds/packages/net/mosquitto/Makefile ]; then
+    sh "$GITHUB_WORKSPACE/scripts/fix-mosquitto-source.sh" || exit 1
 fi
 
 rm -rf feeds/luci/themes/luci-theme-argon
@@ -81,52 +76,24 @@ rm -rf feeds/luci/applications/luci-app-modemband
 rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls}
 
 mkdir -p package/community
-pushd package/community
+pushd package/community || exit 1
 git clone --depth=1 -b dev https://github.com/fw876/helloworld
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall.git
 git clone --depth=1 https://github.com/nikkinikki-org/OpenWrt-nikki
 git clone --depth=1 https://github.com/1522042029/luci-app-socat
 git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-fan
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-sfp-status
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-adguardhome
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-modemband
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-traffic
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/rpcd-mod-router-status
-if [ ! -f package/openwrt-packages/rpcd-mod-router-status/Makefile ] || \
-   [ ! -f package/openwrt-packages/rpcd-mod-router-status/root/etc/init.d/router-status ]; then
-    echo "Independent router status package was not fetched" >&2
-    exit 1
-fi
 merge_package https://github.com/kenzok8/jell jell/wrtbwmon
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/ddnsto
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/luci-app-ddnsto
-popd
+popd || exit 1
+bash "$GITHUB_WORKSPACE/immortalwrt/import-luci.sh" stock || exit 1
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-gn.sh" || exit 1
 
-_go_values="feeds/packages/lang/golang/golang-values.mk"
-_go_feed_default="$(sed -n 's/^GO_DEFAULT_VERSION:=[[:space:]]*//p' "$_go_values" 2>/dev/null)"
-_go_default="$_go_feed_default"
-case "$_go_default" in
-    1.[0-9]|1.1[0-9]|1.2[0-6]) _go_default=1.27 ;;
-esac
-case "$_go_default" in
-    ''|*[!0-9.]*)
-        echo 'The 25.12 packages feed must provide its native versioned Go helpers' >&2
-        exit 1
-        ;;
-esac
-if ! grep -qxF "PKG_NAME:=golang$_go_default" "feeds/packages/lang/golang/golang$_go_default/Makefile"; then
-    echo "Missing native Go $_go_default toolchain in the packages feed" >&2
-    exit 1
-fi
-if [ "$_go_default" != "$_go_feed_default" ]; then
-    sed -i "s/^GO_DEFAULT_VERSION:=.*/GO_DEFAULT_VERSION:=$_go_default/" "$_go_values" || exit 1
-fi
+sh "$GITHUB_WORKSPACE/scripts/prefer-feed-go.sh" || exit 1
 rm -rf feeds/packages/net/mosdns
 git clone --depth=1 https://github.com/sbwml/luci-app-mosdns -b v5 package/mosdns
 

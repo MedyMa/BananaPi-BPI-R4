@@ -55,7 +55,7 @@ verify_ucode_wifi7() {
         CONFIG_MTK_WIFI7_CFG80211_FULL_OPS_SUPPORT \
         CONFIG_MTK_WIFI7_LED_CONTROL_SUPPORT \
         CONFIG_MTK_WIFI7_HOSTAPD_MBSS_SUPPORT CONFIG_MTK_WIFI7_APCLI_SUPPLICANT_SUPPORT \
-        CONFIG_MTK_WIFI_OSAL_CFG80211_SUPPORT CONFIG_MTK_HWIFI_FW_BE14000_20261209 \
+        CONFIG_MTK_WIFI_OSAL_CFG80211_SUPPORT CONFIG_MTK_HWIFI_FW_BE14000 \
         CONFIG_PACKAGE_wifi-dats CONFIG_PACKAGE_mwctl CONFIG_PACKAGE_iw \
         CONFIG_PACKAGE_wpad-openssl CONFIG_PACKAGE_hostapd-utils CONFIG_PACKAGE_wpa-cli \
         CONFIG_PACKAGE_rpcd-mod-iwinfo CONFIG_PACKAGE_luci-mod-network; do
@@ -139,7 +139,7 @@ verify_wext_wifi7() {
         CONFIG_PACKAGE_wifi-dats CONFIG_PACKAGE_kmod-mt_wifi7 \
         CONFIG_PACKAGE_kmod-mt_hwifi CONFIG_PACKAGE_kmod-mt_wifi_osal \
         CONFIG_MTK_WIFI7_OSAL_SUPPORT CONFIG_MTK_WIFI7_LED_CONTROL_SUPPORT \
-        CONFIG_MTK_HWIFI_FW_BE14000_20261209; do
+        CONFIG_MTK_HWIFI_FW_BE14000; do
         grep -qx "${symbol}=y" "$cfg" || {
             echo "Resolved WEXT firmware configuration is missing ${symbol}=y" >&2
             return 1
@@ -274,7 +274,7 @@ rm -rf feeds/packages/net/adguardhome
 rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls}
 
 mkdir -p package/community
-pushd package/community
+pushd package/community || exit 1
 git clone --depth=1 -b dev https://github.com/fw876/helloworld
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall.git
@@ -288,69 +288,16 @@ git clone --depth=1 https://github.com/jerrykuku/luci-app-argon-config
 rm -rf -- "$_mtk_source_root/package/community/package/openwrt-packages/adguardhome"
 rm -rf -- "$_mtk_source_root/package/openwrt-packages/adguardhome"
 merge_package https://github.com/kenzok8/jell jell/adguardhome
-git clone --depth=1 --single-branch --branch main https://github.com/MedyMa/luci-app.git luci-app
-if [[ -n "${LUCI_REVISION:-}" ]]; then
-    [[ "$LUCI_REVISION" =~ ^[0-9a-f]{40}$ ]] || exit 1
-    git -C luci-app fetch --depth=1 origin "$LUCI_REVISION" || exit 1
-    git -C luci-app checkout --detach "$LUCI_REVISION" || exit 1
-fi
-_luci_sha=$(git -C luci-app rev-parse --verify 'HEAD^{commit}') || exit 1
-[[ "$_luci_sha" =~ ^[0-9a-f]{40}$ && ( -z "${LUCI_REVISION:-}" || "$_luci_sha" == "$LUCI_REVISION" ) ]] || exit 1
-printf 'MedyMa LuCI source: %s\n' "$_luci_sha"
-if [[ -n "${GITHUB_ENV:-}" ]]; then
-    printf 'MEDYMA_LUCI_SHA=%s\n' "$_luci_sha" >> "$GITHUB_ENV" || exit 1
-fi
-mkdir -p "$_mtk_source_root/package/openwrt-packages"
-mtk_luci_packages=(
-    luci-app-fan luci-app-sfp-status luci-app-adguardhome luci-app-unifi
-    luci-app-modemband luci-app-turboacc-mtk luci-app-traffic luci-app-hqos-mtk rpcd-mod-router-status
-)
-for package in "${mtk_luci_packages[@]}"; do
-    [ -f "luci-app/Luci-app/$package/Makefile" ] || {
-        echo "MedyMa package missing: $package" >&2
-        exit 1
-    }
-    rm -rf -- "$_mtk_source_root/package/mtk/applications/$package"
-    rm -rf -- "$_mtk_source_root/feeds/luci/applications/$package" \
-        "$_mtk_source_root/package/feeds/luci/$package"
-    rm -rf -- "$_mtk_source_root/package/community/package/openwrt-packages/$package"
-    rm -rf -- "$_mtk_source_root/package/openwrt-packages/$package"
-    mv "luci-app/Luci-app/$package" "$_mtk_source_root/package/openwrt-packages/"
-done
-rm -rf luci-app
-if [ ! -f "$_mtk_source_root/package/openwrt-packages/rpcd-mod-router-status/Makefile" ] || \
-   [ ! -f "$_mtk_source_root/package/openwrt-packages/rpcd-mod-router-status/root/etc/init.d/router-status" ]; then
-    echo "Independent router status package was not fetched" >&2
-    exit 1
-fi
 merge_package https://github.com/linkease/ddnsto-openwrt-package ddnsto-openwrt-package/ddnsto main
 merge_package https://github.com/linkease/ddnsto-openwrt-package ddnsto-openwrt-package/luci-app-ddnsto main
-popd
+popd || exit 1
+bash "$script_dir/import-luci.sh" mtk || exit 1
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-gn.sh" || exit 1
 
-_go_values="feeds/packages/lang/golang/golang-values.mk"
-_go_feed_default="$(sed -n 's/^GO_DEFAULT_VERSION:=[[:space:]]*//p' "$_go_values" 2>/dev/null)"
-_go_default="$_go_feed_default"
-case "$_go_default" in
-    1.[0-9]|1.1[0-9]|1.2[0-6]) _go_default=1.27 ;;
-esac
-case "$_go_default" in
-    ''|*[!0-9.]*)
-        echo 'The 25.12 packages feed must provide its native versioned Go helpers' >&2
-        exit 1
-        ;;
-esac
-_go_recipe="feeds/packages/lang/golang/golang$_go_default/Makefile"
-if ! grep -qxF "PKG_NAME:=golang$_go_default" "$_go_recipe"; then
-    echo "Missing native Go $_go_default toolchain in the packages feed" >&2
-    exit 1
-fi
-if [ "$_go_default" != "$_go_feed_default" ]; then
-    sed -i "s/^GO_DEFAULT_VERSION:=.*/GO_DEFAULT_VERSION:=$_go_default/" "$_go_values" || exit 1
-fi
+sh "$GITHUB_WORKSPACE/scripts/prefer-feed-go.sh" || exit 1
 rm -rf feeds/packages/net/mosdns
 git clone --depth=1 https://github.com/sbwml/luci-app-mosdns -b v5 package/mosdns
 
@@ -409,9 +356,7 @@ fi
 sh "$GITHUB_WORKSPACE/scripts/fix-mosquitto-source.sh" || exit 1
 ./scripts/feeds install -a
 ./scripts/feeds install c-ares udns
-for package in "${mtk_luci_packages[@]}"; do
-    rm -rf -- "feeds/luci/applications/$package" "package/feeds/luci/$package"
-done
+bash "$script_dir/import-luci.sh" clean-mtk-feeds || exit 1
 rm -rf feeds/packages/net/adguardhome package/feeds/packages/adguardhome
 rm -rf feeds/packages/net/prosody feeds/packages/utils/telegraf
 rm -rf package/feeds/packages/prosody package/feeds/packages/telegraf

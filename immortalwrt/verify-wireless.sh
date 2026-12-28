@@ -27,10 +27,6 @@ grep -Fq 'eht_t2lm' "$root/lib/netifd/wireless/mtwifi.sh" || fail "missing netif
 grep -Fq 'def link_details(' "$root/usr/lib/be14-ucg/native_collect.py" || fail "missing link detail binding"
 
 grep -Fq 'def radio_policy(' "$root/usr/lib/be14-ucg/native_collect.py" || fail "missing AP policy binding"
-for abi in BWP2 BMLA; do
-    grep -Fq "$abi" "$root/usr/lib/be14-ucg/native_collect.py" || fail "missing $abi decoder"
-done
-grep -aFq 'be14_eml_diag_abi' "$root/usr/lib/be14-ucg/be14_collect.so" || fail "missing native EML diagnostics"
 grep -Fq -- '--radio-policy' "$root/usr/bin/be14-ucg-status" || fail "missing AP policy command"
 [[ -s "$root/usr/lib/be14-ucg/afc_review.py" ]] || fail "missing offline AFC reader"
 

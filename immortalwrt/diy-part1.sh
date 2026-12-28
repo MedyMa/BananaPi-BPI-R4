@@ -30,13 +30,8 @@ patch_makefile_dep() {
     }
 }
 
-_mosq_recipe=feeds/packages/net/mosquitto/Makefile
-if [ -f "$_mosq_recipe" ] &&
-    grep -qxF 'PKG_VERSION:=2.0.23' "$_mosq_recipe" &&
-    grep -qxF 'PKG_HASH:=47d66fc98d9f8714bdc700dfe690dbe80c9fbe93c00a21b04dc61d00e1667b34' "$_mosq_recipe"; then
-    sed -i \
-        -e 's/^PKG_HASH:=47d66fc98d9f8714bdc700dfe690dbe80c9fbe93c00a21b04dc61d00e1667b34$/PKG_HASH:=dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660/' \
-        -e 's/^PKG_RELEASE:=1$/PKG_RELEASE:=2/' "$_mosq_recipe" || exit 1
+if [ -f feeds/packages/net/mosquitto/Makefile ]; then
+    sh "$GITHUB_WORKSPACE/scripts/fix-mosquitto-source.sh" || exit 1
 fi
 
 rm -rf feeds/luci/themes/luci-theme-argon
@@ -48,7 +43,7 @@ rm -rf feeds/packages/net/samba4
 rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls}
 
 mkdir -p package/community
-pushd package/community
+pushd package/community || exit 1
 git clone --depth=1 -b dev https://github.com/fw876/helloworld
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall.git
@@ -58,21 +53,11 @@ git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon
 git clone --depth=1 https://github.com/jerrykuku/luci-app-argon-config
 merge_package https://github.com/kenzok8/jell jell/adguardhome
 merge_package "-b master https://github.com/immortalwrt/packages" packages/net/samba4 ../../feeds/packages/net
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-fan
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-sfp-status
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-adguardhome
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-modemband
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/luci-app-traffic
-merge_package https://github.com/MedyMa/luci-app luci-app/Luci-app/rpcd-mod-router-status
-if [ ! -f package/openwrt-packages/rpcd-mod-router-status/Makefile ] || \
-   [ ! -f package/openwrt-packages/rpcd-mod-router-status/root/etc/init.d/router-status ]; then
-    echo "Independent router status package was not fetched" >&2
-    exit 1
-fi
 merge_package https://github.com/kenzok8/jell jell/wrtbwmon
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/ddnsto
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/luci-app-ddnsto
-popd
+popd || exit 1
+bash "$GITHUB_WORKSPACE/immortalwrt/import-luci.sh" stock || exit 1
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
