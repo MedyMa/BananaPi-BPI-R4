@@ -8,15 +8,24 @@ fail() {
 }
 
 [[ -s .config ]] || fail "missing resolved configuration"
+shopt -s nullglob
+roots=(build_dir/target-*/root-mediatek)
+(( ${#roots[@]} == 1 )) || fail "expected one prepared MediaTek rootfs"
+root=${roots[0]}
+[[ -s "$root/usr/share/licenses/mt_hwifi/BE14000-20261209" ]] || fail "missing firmware license"
+(cd "$root/lib/firmware" && sha256sum -c - <<EOF
+68917ec811d4636ea3ebefff2655545b6cc60cd8b87a25397088bcc2a2611b8c  WIFI_MT7990_WACPU_RAM_CODE_1_1.bin
+12ca9046b6afa250c6c765be1ac4c1a4e161e892a64d01b85712bea7016a51ed  WIFI_MT7990_PATCH_MCU_1_1_hdr.bin
+656d1b7b1209e9cbeb4bbec98f8620110778099ad84e60ed6a8ad95874ac8cf6  WIFI_RAM_CODE_MT7990_1_1_TESTMODE.bin
+59ce3f1e94b30310f02a4718ff7a0c9be9ea63192b06262af281a3223abe8f3a  WIFI_RAM_CODE_MT7990_1_1.bin
+EOF
+) || fail "mixed BE14000 firmware"
+
 if grep -qx 'CONFIG_PACKAGE_mtwifi-scripts=y' .config; then
     # The alternate ucode profile does not install the WEXT agent.
     exit 0
 fi
 
-shopt -s nullglob
-roots=(build_dir/target-*/root-mediatek)
-(( ${#roots[@]} == 1 )) || fail "expected one prepared MediaTek rootfs"
-root=${roots[0]}
 for item in etc/config/be14_ucg usr/lib/be14-ucg/agent.py usr/lib/be14-ucg/wireless.lua \
             usr/lib/be14-ucg/wlan.py usr/libexec/rpcd/luci.unifi usr/sbin/mtwifi-mlo-control; do
     [[ -s "$root/$item" ]] || fail "missing $item"
@@ -27,6 +36,10 @@ grep -Fq 'eht_t2lm' "$root/lib/netifd/wireless/mtwifi.sh" || fail "missing netif
 grep -Fq 'def link_details(' "$root/usr/lib/be14-ucg/native_collect.py" || fail "missing link detail binding"
 
 grep -Fq 'def radio_policy(' "$root/usr/lib/be14-ucg/native_collect.py" || fail "missing AP policy binding"
+for abi in BWP2 BMLA; do
+    grep -Fq "$abi" "$root/usr/lib/be14-ucg/native_collect.py" || fail "missing $abi decoder"
+done
+grep -aFq 'be14_eml_diag_abi' "$root/usr/lib/be14-ucg/be14_collect.so" || fail "missing native EML diagnostics"
 grep -Fq -- '--radio-policy' "$root/usr/bin/be14-ucg-status" || fail "missing AP policy command"
 [[ -s "$root/usr/lib/be14-ucg/afc_review.py" ]] || fail "missing offline AFC reader"
 

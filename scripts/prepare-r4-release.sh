@@ -43,7 +43,7 @@ printf 'target=mediatek/filogic_a73/bananapi_bpi-r4\nline=%s\nkernel_package=%s\
     "$OPENWRT_LINE" "$kernel" "$SOURCE_SHA" "$MEDYMA_LUCI_SHA" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$dest/BUILD-INFO"
 (cd "$dest" && sha256sum -- * > SHA256SUMS)
 {
-    printf '📥 BPI-R4 BE14 WiFi7 固件\nTarget line: %s\nWireless: mt_wifi7 / HWIFI; BE14000-20260721\n\n' "$OPENWRT_LINE"
+    printf '📥 BPI-R4 BE14 WiFi7 固件\nTarget line: %s\nWireless: mt_wifi7 / HWIFI; BE14000-20261209\n\n' "$OPENWRT_LINE"
     printf 'Kernel package: `%s`\n\nFirmware: `%s`\n\nLuCI: `%s`\n\nWorkflow: `%s`\n\n' "$kernel" "$SOURCE_SHA" "$MEDYMA_LUCI_SHA" "$GITHUB_SHA"
     printf '[Build run, attempt %s](https://github.com/MedyMa/BananaPi-BPI-R4/actions/runs/%s/attempts/%s)\n' "$GITHUB_RUN_ATTEMPT" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
 } > "$staging/release.txt"

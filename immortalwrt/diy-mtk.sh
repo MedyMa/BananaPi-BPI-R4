@@ -55,7 +55,7 @@ verify_ucode_wifi7() {
         CONFIG_MTK_WIFI7_CFG80211_FULL_OPS_SUPPORT \
         CONFIG_MTK_WIFI7_LED_CONTROL_SUPPORT \
         CONFIG_MTK_WIFI7_HOSTAPD_MBSS_SUPPORT CONFIG_MTK_WIFI7_APCLI_SUPPLICANT_SUPPORT \
-        CONFIG_MTK_WIFI_OSAL_CFG80211_SUPPORT CONFIG_MTK_HWIFI_FW_BE14000_20260721 \
+        CONFIG_MTK_WIFI_OSAL_CFG80211_SUPPORT CONFIG_MTK_HWIFI_FW_BE14000_20261209 \
         CONFIG_PACKAGE_wifi-dats CONFIG_PACKAGE_mwctl CONFIG_PACKAGE_iw \
         CONFIG_PACKAGE_wpad-openssl CONFIG_PACKAGE_hostapd-utils CONFIG_PACKAGE_wpa-cli \
         CONFIG_PACKAGE_rpcd-mod-iwinfo CONFIG_PACKAGE_luci-mod-network; do
@@ -139,7 +139,7 @@ verify_wext_wifi7() {
         CONFIG_PACKAGE_wifi-dats CONFIG_PACKAGE_kmod-mt_wifi7 \
         CONFIG_PACKAGE_kmod-mt_hwifi CONFIG_PACKAGE_kmod-mt_wifi_osal \
         CONFIG_MTK_WIFI7_OSAL_SUPPORT CONFIG_MTK_WIFI7_LED_CONTROL_SUPPORT \
-        CONFIG_MTK_HWIFI_FW_BE14000_20260721; do
+        CONFIG_MTK_HWIFI_FW_BE14000_20261209; do
         grep -qx "${symbol}=y" "$cfg" || {
             echo "Resolved WEXT firmware configuration is missing ${symbol}=y" >&2
             return 1
