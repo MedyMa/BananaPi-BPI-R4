@@ -205,7 +205,71 @@ configure_luci() {
     git apply --reverse --check - < <(cat "${wireless[@]}")
 }
 
+common_luci_packages=(luci-app-fan luci-app-sfp-status luci-app-adguardhome
+    luci-app-modemband luci-app-traffic rpcd-mod-router-status)
+mtk_luci_packages=("${common_luci_packages[@]}" luci-app-unifi luci-app-turboacc-mtk luci-app-hqos-mtk)
+
+clean_mtk_luci_feeds() {
+    local pkg
+    for pkg in "${mtk_luci_packages[@]}"; do
+        rm -rf -- "feeds/luci/applications/$pkg" "package/feeds/luci/$pkg"
+    done
+}
+
+# Use one checkout per build. Keep the temporary checkout and EXIT trap local.
+import_luci_packages() (
+    set -euo pipefail
+    [[ -f include/package.mk && -d package/community ]] || exit 1
+    community=package/community/package/openwrt-packages
+    dest=$community
+    case ${1:-} in
+        stock) packages=("${common_luci_packages[@]}") ;;
+        vendor) packages=("${mtk_luci_packages[@]}") ;;
+        mtk) packages=("${mtk_luci_packages[@]}"); dest=package/openwrt-packages ;;
+        *) echo "Unknown LuCI import profile" >&2; exit 1 ;;
+    esac
+
+    revision=${LUCI_REVISION:-}
+    if [[ -n $revision && ! $revision =~ ^[0-9a-f]{40}$ ]]; then
+        echo "LUCI_REVISION must be a full commit ID" >&2
+        exit 1
+    fi
+    tmp=$(mktemp -d ./.luci-import.XXXXXXXX)
+    trap 'rm -rf -- "$tmp"' EXIT
+    git init -q "$tmp"
+    git -C "$tmp" fetch --no-tags --depth=1 https://github.com/MedyMa/luci-app.git "${revision:-refs/heads/main}"
+    sha=$(git -C "$tmp" rev-parse --verify 'FETCH_HEAD^{commit}')
+    [[ -z $revision || $sha == "$revision" ]] || exit 1
+    paths=()
+    for pkg in "${packages[@]}"; do
+        paths+=("Luci-app/$pkg")
+    done
+    git -C "$tmp" checkout -q "$sha" -- "${paths[@]}"
+    for pkg in "${packages[@]}"; do
+        [[ -f "$tmp/Luci-app/$pkg/Makefile" ]] || { echo "Missing LuCI package: $pkg" >&2; exit 1; }
+    done
+    [[ -f "$tmp/Luci-app/rpcd-mod-router-status/root/etc/init.d/router-status" ]] || {
+        echo "Independent router status package is incomplete" >&2
+        exit 1
+    }
+
+    mkdir -p "$dest"
+    if [[ $1 == mtk ]]; then clean_mtk_luci_feeds; fi
+    for pkg in "${packages[@]}"; do
+        if [[ $1 == mtk ]]; then
+            rm -rf -- "package/mtk/applications/$pkg" "$community/$pkg"
+        fi
+        rm -rf -- "$dest/$pkg"
+        mv -- "$tmp/Luci-app/$pkg" "$dest/$pkg"
+    done
+    printf 'MedyMa LuCI source: %s\n' "$sha"
+    if [[ -n ${GITHUB_ENV:-} ]]; then
+        printf 'MEDYMA_LUCI_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+    fi
+)
+
 case "${1:-}" in
+    --import-luci) import_luci_packages "${2:-}"; exit ;;
     --configure)
         configure_wifi7 "${2:-.config}"
         if [ "${2:-.config}" = '.config' ]; then
@@ -291,7 +355,7 @@ merge_package https://github.com/kenzok8/jell jell/adguardhome
 merge_package https://github.com/linkease/ddnsto-openwrt-package ddnsto-openwrt-package/ddnsto main
 merge_package https://github.com/linkease/ddnsto-openwrt-package ddnsto-openwrt-package/luci-app-ddnsto main
 popd || exit 1
-bash "$script_dir/import-luci.sh" mtk || exit 1
+import_luci_packages mtk
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1
@@ -356,7 +420,7 @@ fi
 sh "$GITHUB_WORKSPACE/scripts/fix-mosquitto-source.sh" || exit 1
 ./scripts/feeds install -a
 ./scripts/feeds install c-ares udns
-bash "$script_dir/import-luci.sh" clean-mtk-feeds || exit 1
+clean_mtk_luci_feeds
 rm -rf feeds/packages/net/adguardhome package/feeds/packages/adguardhome
 rm -rf feeds/packages/net/prosody feeds/packages/utils/telegraf
 rm -rf package/feeds/packages/prosody package/feeds/packages/telegraf

@@ -87,7 +87,7 @@ merge_package https://github.com/kenzok8/jell jell/wrtbwmon
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/ddnsto
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/luci-app-ddnsto
 popd || exit 1
-bash "$GITHUB_WORKSPACE/immortalwrt/import-luci.sh" stock || exit 1
+bash "$GITHUB_WORKSPACE/immortalwrt/diy-mtk.sh" --import-luci stock || exit 1
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
 sh "$GITHUB_WORKSPACE/scripts/fix-helloworld-hashes.sh" || exit 1

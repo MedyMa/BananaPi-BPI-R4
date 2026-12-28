@@ -59,7 +59,7 @@ merge_package "-b master https://github.com/immortalwrt/packages" packages/net/s
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/ddnsto
 merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnsto-openwrt-package/luci-app-ddnsto
 popd || exit 1
-bash "$script_dir/import-luci.sh" vendor || exit 1
+bash "$script_dir/diy-mtk.sh" --import-luci vendor || exit 1
 
 overview_patch="$GITHUB_WORKSPACE/patches/feeds/luci/1032-argon-overview-poll-layout.patch"
 if ! git apply --reverse --check "$overview_patch" >/dev/null 2>&1; then
