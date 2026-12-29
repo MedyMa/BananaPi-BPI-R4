@@ -161,50 +161,6 @@ verify_wext_wifi7() {
     echo '[DIY] verified: vendor OSAL/WEXT, mtwifi-cfg and dedicated LuCI'
 }
 
-configure_luci() {
-    local LC_ALL=C
-    local build_root="${GITHUB_WORKSPACE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
-    local patch_dir="$build_root/patches/feeds/luci"
-    local cpu="$patch_dir/1018-luci-r4-cpuinfo.patch"
-    local overview="$patch_dir/1019-luci-system-acceleration-row.patch"
-    local index series
-    local -a wireless=("$patch_dir"/102[0-9]-luci-mtwifi-*.patch)
-
-    # 1019 changes the context of 1018. Reverse-check the pair as one series.
-    [ -s "$cpu" ] && [ -s "$overview" ] || return 1
-    series=$(cat "$cpu" "$overview") || return 1
-    if ! git apply --reverse --check - <<<"$series" 2>/dev/null; then
-        if git apply --reverse --check "$cpu" 2>/dev/null; then
-            git apply "$overview" || return 1
-        else
-            git apply - <<<"$series" || return 1
-        fi
-        git apply --reverse --check - <<<"$series" || return 1
-    fi
-    local station_patches=("$patch_dir/1030-mtwifi-overview-station-host.patch" "$patch_dir/1031-mtwifi-wireless-station-hints.patch")
-    if ! git apply --reverse --check "${station_patches[@]}" 2>/dev/null; then
-        git apply "${station_patches[@]}" || return 1
-    fi
-    grep -qx 'CONFIG_PACKAGE_mtwifi-scripts=y' .config || return 0
-    [ "${#wireless[@]}" -eq 10 ] || {
-        echo 'Incomplete MTK wireless LuCI patch series' >&2
-        return 1
-    }
-
-    # Reverse-check the complete prefix because the individual patches overlap.
-    for ((index=${#wireless[@]}; index>0; index--)); do
-        if git apply --reverse --check - < <(cat "${wireless[@]:0:index}") 2>/dev/null; then
-            break
-        fi
-    done
-    for ((; index<${#wireless[@]}; index++)); do
-        if ! git apply --reverse --check "${wireless[index]}" >/dev/null 2>&1; then
-            git apply "${wireless[index]}" || return 1
-        fi
-    done
-    git apply --reverse --check - < <(cat "${wireless[@]}")
-}
-
 common_luci_packages=(luci-app-fan luci-app-sfp-status luci-app-adguardhome
     luci-app-modemband luci-app-traffic rpcd-mod-router-status)
 mtk_luci_packages=("${common_luci_packages[@]}" luci-app-unifi luci-app-turboacc-mtk luci-app-hqos-mtk)
@@ -228,6 +184,17 @@ import_luci_packages() (
         mtk) packages=("${mtk_luci_packages[@]}"); dest=package/openwrt-packages ;;
         *) echo "Unknown LuCI import profile" >&2; exit 1 ;;
     esac
+
+    # Both private trees own complete LuCI and Argon sources. Install them
+    # after checkout, before indexing the feed or fingerprinting theme assets.
+    if [[ $1 != stock ]]; then
+        [[ -f feeds/luci/luci.mk && -f package/community/luci-theme-argon/Makefile ]] || {
+            echo "LuCI feed or Argon theme checkout is missing" >&2
+            exit 1
+        }
+        cp -R vendor/luci/. feeds/luci/
+        cp -R vendor/luci-theme-argon/. package/community/luci-theme-argon/
+    fi
 
     revision=${LUCI_REVISION:-}
     if [[ -n $revision && ! $revision =~ ^[0-9a-f]{40}$ ]]; then
@@ -279,7 +246,9 @@ case "${1:-}" in
             fi
             make defconfig
             "$verifier" .config
-            configure_luci
+            if [[ $verifier == verify_ucode_wifi7 ]]; then
+                cp -R vendor/mtwifi-scripts/. feeds/luci/
+            fi
         fi
         exit ;;
     --verify-ucode) verify_ucode_wifi7 "${2:-.config}"; exit ;;
@@ -397,19 +366,6 @@ for recipe in package/mtk/drivers/mt_wifi7/Makefile package/mtk/drivers/mt_hwifi
 done
 # The workflow already fetched all feeds. Keep the local changes and only rebuild indexes.
 ./scripts/feeds update -i -a
-for _luci_feed_patch in \
-    "$GITHUB_WORKSPACE/patches/filogic/25.12/1004-luci-package-manager-apk-upload-untrusted-master.patch" \
-    "$GITHUB_WORKSPACE/patches/filogic/25.12/1005-luci-dockerman-docker-menu.patch" \
-    "$GITHUB_WORKSPACE/patches/filogic/25.12/1006-luci-argon-docker-menu-layout.patch" \
-    "$GITHUB_WORKSPACE/patches/filogic/25.12/1007-luci-dhcpv4-hide-empty-identifiers.patch" \
-    "$GITHUB_WORKSPACE/patches/filogic/25.12/1008-luci-package-manager-success-log.patch" \
-    "$GITHUB_WORKSPACE/patches/filogic/25.12/1009-luci-package-manager-install-local-apk.patch" \
-    "$GITHUB_WORKSPACE/patches/feeds/luci/1032-argon-overview-poll-layout.patch"; do
-    if ! git apply --reverse --check "$_luci_feed_patch" >/dev/null 2>&1; then
-        git apply --check "$_luci_feed_patch"
-        git apply "$_luci_feed_patch"
-    fi
-done
 sh "$GITHUB_WORKSPACE/scripts/build-argon-styles.sh" package/community/luci-theme-argon
 if grep -q '^define Package/weechat-minimal$' feeds/packages/net/weechat/Makefile 2>/dev/null && \
     grep -qF ' +weechat ' feeds/luci/applications/luci-app-weechat/Makefile 2>/dev/null; then
@@ -456,10 +412,5 @@ if [ -f "$_rust_makefile" ]; then
         echo 'WARNING: rust Makefile has no llvm.download-ci-llvm flag' >&2
     fi
 fi
-
-patch_makefile_dep \
-    package/boot/uboot-mediatek/patches/450-add-bpi-r4.patch \
-    'CONFIG_BOOTDELAY=30' \
-    'CONFIG_BOOTDELAY=10'
 
 sed -i 's/192.168.6.1/192.168.2.1/g' package/base-files/files/bin/config_generate

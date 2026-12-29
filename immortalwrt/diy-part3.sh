@@ -61,11 +61,6 @@ merge_package "-b main https://github.com/linkease/ddnsto-openwrt-package" ddnst
 popd || exit 1
 bash "$script_dir/diy-mtk.sh" --import-luci vendor || exit 1
 
-overview_patch="$GITHUB_WORKSPACE/patches/feeds/luci/1032-argon-overview-poll-layout.patch"
-if ! git apply --reverse --check "$overview_patch" >/dev/null 2>&1; then
-    git apply "$overview_patch" || exit 1
-fi
-# Refresh Argon's module cache key after patching its overview script.
 sh "$GITHUB_WORKSPACE/scripts/build-argon-styles.sh" package/community/luci-theme-argon || exit 1
 
 sh "$GITHUB_WORKSPACE/scripts/fix-tuic-source.sh" || exit 1
@@ -149,9 +144,3 @@ sh "$GITHUB_WORKSPACE/scripts/fix-mosquitto-source.sh" || exit 1
 ./scripts/feeds install -a
 
 sed -i 's/ERROR_MESSAGE,WARNING: Applying padding in/MESSAGE,WARNING: Applying padding in/' package/Makefile
-
-[ -f scripts/mt7988-apply-feed-patches.sh ] || {
-    echo 'MT7988 source feed-patch entrypoint is missing' >&2
-    exit 1
-}
-bash scripts/mt7988-apply-feed-patches.sh || exit $?
