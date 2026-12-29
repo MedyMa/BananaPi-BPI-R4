@@ -39,6 +39,7 @@ nft() { cat; }
 
 br=br-guests
 vid=407
+tag="br-wan.$vid"
 subnet=10.24.7.0/24
 prefix6=2001:db8:7::/64
 valid_network guests && valid_bridge "$br" && valid_vid "$vid" && valid_gateway 10.24.7.1 ||
@@ -79,8 +80,9 @@ NFT
     set_fw4 forward "$br"
     if [[ "$pw" == 1 ]]; then set_fw4 addr "$br"; fi
     guards
-    render
-    render
+    # Exercise installation and replacement without optional address sets.
+    render basic
+    render basic
     if [[ -n "$mark" ]]; then set_fw4 proxy "$br"; fi
 }
 mac=02:00:00:00:00:02
@@ -111,6 +113,7 @@ for mode in direct tracked unmarked v4-no-dns v4 dual; do
         fi
     fi
     if [[ -n "$mark" ]]; then
+        [[ "$rules" == *"iifname \"$tag\" "* ]]
         [[ "$rules" == *"ether daddr set $mac"* && "$rules" == *"ip saddr $subnet"* ]]
         [[ "$rules" == *"add element inet fw4 vlan_bridge_proxy { \"$br\" }"* ]]
     else
