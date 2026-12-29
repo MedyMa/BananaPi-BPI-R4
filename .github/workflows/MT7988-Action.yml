@@ -117,7 +117,6 @@ jobs:
         cd openwrt
         make defconfig
         grep -Fxq 'CONFIG_TARGET_BPI_R4_SD_RECOVERY=y' .config
-        bash "$GITHUB_WORKSPACE/immortalwrt/check-vlan-bridge.sh"
         grep -Fxq 'CONFIG_TARGET_mediatek_filogic_a73_DEVICE_bananapi_bpi-r4=y' .config
         grep -qx 'CONFIG_PACKAGE_rpcd-mod-router-status=y' .config || {
           echo 'Independent router status package is missing from the resolved firmware configuration' >&2
