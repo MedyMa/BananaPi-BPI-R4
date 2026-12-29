@@ -46,7 +46,6 @@ pushd package/community || exit 1
 git clone --depth=1 -b dev https://github.com/fw876/helloworld
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git
 git clone --depth=1 -b main https://github.com/Openwrt-Passwall/openwrt-passwall.git
-bash "$script_dir/vlan-bridge-passwall.sh" || exit 1
 git clone --depth=1 https://github.com/nikkinikki-org/OpenWrt-nikki
 [ -f helloworld/mihomo/Makefile ] || exit 1
 rm -rf OpenWrt-nikki/mihomo-alpha OpenWrt-nikki/mihomo-meta
