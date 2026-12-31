@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '0 16 * * *'
   workflow_dispatch:
+    inputs:
+      repair_run:
+        description: '仅补传已有 Release，填写原构建 Run ID，留空正常编译'
+        required: false
+        type: string
+
+concurrency:
+  group: bpi-r4-wifi7-25-12
+  cancel-in-progress: false
 
 permissions:
   actions: write
@@ -22,7 +31,35 @@ env:
   OPENWRT_LINE: '25.12'
 
 jobs:
+  repair:
+    if: inputs.repair_run != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+    - uses: actions/checkout@v6.0.2
+    - name: Recover original firmware assets
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPAIR_RUN: ${{ inputs.repair_run }}
+      run: |
+        set -euo pipefail
+        [[ "$REPAIR_RUN" =~ ^[0-9]+$ ]]
+        api="repos/$GITHUB_REPOSITORY/actions"
+        run=$(gh api "$api/runs/$REPAIR_RUN")
+        jq -e '.path == ".github/workflows/immortalwrt_25.12_wifi7.yml" and .head_branch == "main" and .event != "pull_request"' <<<"$run"
+        artifact=$(gh api "$api/runs/$REPAIR_RUN/artifacts" | jq -ce 'select(.total_count==1) | .artifacts[0] | select(.expired==false)')
+        name=$(jq -r .name <<<"$artifact")
+        [[ "$name" =~ ^[0-9]{4}[.][0-9]{2}[.][0-9]{2}_immortalwrt_MT7988_wifi7-25[.]12$ ]]
+        export RELEASE_TAG="${name/_/-}" FIRMWARE="$RUNNER_TEMP/firmware"
+        gh api "$api/artifacts/$(jq -r .id <<<"$artifact")/zip" > "$RUNNER_TEMP/firmware.zip"
+        [[ "sha256:$(sha256sum "$RUNNER_TEMP/firmware.zip" | cut -d' ' -f1)" == "$(jq -r .digest <<<"$artifact")" ]]
+        unzip -q "$RUNNER_TEMP/firmware.zip" -d "$FIRMWARE"
+        bash scripts/reconcile-wifi7-release.sh
+
   build:
+    if: inputs.repair_run == ''
     runs-on: ubuntu-26.04
 
     steps:
@@ -262,6 +299,7 @@ jobs:
 
     - name: Publish to release
       id: publish
+      continue-on-error: true
       uses: softprops/action-gh-release@v3
       if: steps.tag.outputs.status == 'success' && !cancelled()
       env:
@@ -272,8 +310,16 @@ jobs:
         tag_name: ${{ steps.tag.outputs.release_tag }}
         body_path: release.txt
 
+    - name: Verify and reconcile release assets
+      id: reconcile
+      if: steps.tag.outputs.status == 'success' && !cancelled()
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ steps.tag.outputs.release_tag }}
+      run: bash scripts/reconcile-wifi7-release.sh
+
     - name: 删除旧的Releases
-      if: steps.publish.outcome == 'success' && !cancelled()
+      if: steps.reconcile.outcome == 'success' && !cancelled()
       uses: MedyMa/delete-older-releases@v0.3.4
       with:
         keep_latest: 3
